@@ -4,8 +4,12 @@ name: Security Audit
 # "Security audit" issue on findings and closes it when the repo scans clean.
 on:
   schedule:
-    - cron: '12 6 * * *'  # daily, staggered across repos
+    - cron: '10 6,18 * * *'  # twice daily, staggered across repos
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - requirements.txt
 jobs:
   audit:
     uses: hothsys/.github/.github/workflows/reusable-security-audit.yml@v2
