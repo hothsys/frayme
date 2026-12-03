@@ -1,0 +1,16 @@
+name: admiral-worlock-respond
+# Thin caller: the job body lives in hothsys/.github (reusable-chief-respond.yml).
+on:
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+
+concurrency:
+  group: respond-${{ github.event.issue.number || github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  respond:
+    uses: hothsys/.github/.github/workflows/reusable-chief-respond.yml@v2
+    secrets: inherit

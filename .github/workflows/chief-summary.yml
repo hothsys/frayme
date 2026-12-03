@@ -1,0 +1,20 @@
+name: admiral-worlock-summary
+# Thin caller: the job body lives in hothsys/.github (reusable-chief-summary.yml).
+# The gate dispatches this file by name with pr and sha inputs when a PR is ready.
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "Pull request number"
+        required: true
+      sha:
+        description: "Commit the summary is about"
+        required: true
+
+jobs:
+  summarize:
+    uses: hothsys/.github/.github/workflows/reusable-chief-summary.yml@v2
+    with:
+      pr: ${{ inputs.pr }}
+      sha: ${{ inputs.sha }}
+    secrets: inherit

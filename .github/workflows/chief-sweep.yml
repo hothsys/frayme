@@ -1,0 +1,16 @@
+name: admiral-worlock-sweep
+# Thin caller: the job body lives in hothsys/.github (reusable-chief-sweep.yml).
+# Hourly nudges. The digest cron is intentionally left out until the central
+# Factory Digest wiring (hothsys/.github#71) lands.
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+jobs:
+  sweep:
+    if: github.event.schedule == '17 * * * *' || github.event_name == 'workflow_dispatch'
+    uses: hothsys/.github/.github/workflows/reusable-chief-sweep.yml@v2
+    with:
+      mode: sweep
+    secrets: inherit
