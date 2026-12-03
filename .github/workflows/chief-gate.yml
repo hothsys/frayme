@@ -1,0 +1,23 @@
+name: admiral-worlock-gate
+# Thin caller: the job body lives in hothsys/.github (reusable-chief-gate.yml).
+# The 15-minute pass catches anything the event triggers miss; "@admiral-worlock recheck" fires it on demand.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+  pull_request_review:
+    types: [submitted, dismissed]
+  workflow_run:
+    workflows: ["Tests"]
+    types: [completed]
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: gate-${{ github.event.pull_request.number || 'all' }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    uses: hothsys/.github/.github/workflows/reusable-chief-gate.yml@v2
+    secrets: inherit

@@ -1,0 +1,13 @@
+name: admiral-worlock-triage
+# Thin caller: the job body lives in hothsys/.github (reusable-chief-triage.yml).
+on:
+  issues:
+    types: [opened]
+
+concurrency:
+  group: triage-${{ github.event.issue.number }}
+
+jobs:
+  triage:
+    uses: hothsys/.github/.github/workflows/reusable-chief-triage.yml@v2
+    secrets: inherit
