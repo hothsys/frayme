@@ -11,7 +11,7 @@
 Requires Python 3.7+ ([download](https://www.python.org/downloads/)) and FFmpeg (`brew install ffmpeg` on macOS). Frayme runs as a local web server at `http://localhost:5901` and opens your browser when it starts. No pip install or other dependencies are needed.
 
 - **macOS:** double-click **Frayme.app** in the project folder. Double-click it again to stop it or reopen the browser.
-- **Linux:** from the project folder, run `./frayme.sh start` (stop with `./frayme.sh stop`).
+- **Linux:** from the project folder, run `./server.sh start` (stop with `./server.sh stop`).
 - **Windows:** from the project folder, run `python app.py` (use `py app.py` if `python` isn't found). Press **Ctrl+C** to stop.
 
 FFmpeg install commands for each OS, changing the port and the rest are in [Getting started](docs/getting-started.md).
