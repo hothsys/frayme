@@ -1,16 +1,31 @@
 name: admiral-worlock-sweep
 # Thin caller: the job body lives in hothsys/.github (reusable-chief-sweep.yml).
-# Hourly nudges. The digest cron is intentionally left out until the central
-# Factory Digest wiring (hothsys/.github#71) lands.
+# Hourly nudges plus the 12:00 UTC daily digest on the pinned "Factory Digest" issue.
 on:
   schedule:
-    - cron: "17 * * * *"
+    - cron: "17 0-11,13-23 * * *"
+    - cron: "17 12 * * *"      # 12:00 UTC, morning in New York
   workflow_dispatch:
+    inputs:
+      mode:
+        description: "sweep = hourly nudges, digest = Factory Digest section"
+        required: true
+        default: sweep
+        type: choice
+        options:
+          - sweep
+          - digest
 
 jobs:
   sweep:
-    if: github.event.schedule == '17 * * * *' || github.event_name == 'workflow_dispatch'
+    if: github.event.schedule == '17 0-11,13-23 * * *' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'sweep')
     uses: hothsys/.github/.github/workflows/reusable-chief-sweep.yml@v2
     with:
       mode: sweep
+    secrets: inherit
+  digest:
+    if: github.event.schedule == '17 12 * * *' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'digest')
+    uses: hothsys/.github/.github/workflows/reusable-chief-sweep.yml@v2
+    with:
+      mode: digest
     secrets: inherit
