@@ -1,0 +1,36 @@
+name: Build
+# Thin caller for the org build standard (.github#24, docs/build-setup.md):
+# triggers live here, the job body is the shared reusable in hothsys/.github.
+on:
+  push:
+    branches: [main]
+    tags: ["*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: hothsys/.github/.github/workflows/reusable-build-python-web.yml@v2
+    with:
+      artifact-name: frayme-web
+      artifact-path: |
+        app.py
+        frayme_cli.py
+        backend
+        css
+        js
+        index.html
+        app.conf
+        requirements.txt
+        frayme.sh
+        Frayme.app
+        Frayme.command
+        launcher
+        favicon.ico
+        favicon.png
+        apple-touch-icon.png
+        logo.svg
+      test-command: ".venv/bin/pip install pytest && .venv/bin/python -m pytest tests -q"
+
