@@ -2,9 +2,6 @@ name: admiral-worlock-sweep
 # Thin caller: the job body lives in hothsys/.github (reusable-chief-sweep.yml).
 # Hourly nudges plus the 12:00 UTC daily digest on the pinned "Factory Digest" issue.
 on:
-  schedule:
-    - cron: "17 0-11,13-23 * * *"
-    - cron: "17 12 * * *"      # 12:00 UTC, morning in New York
   workflow_dispatch:
     inputs:
       mode:
