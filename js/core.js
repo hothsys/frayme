@@ -15,7 +15,7 @@ async function checkFfmpeg() {
     ffmpegAvailable = d.ffmpeg;
     defaultOutputDir = d.default_output_dir || "";
     showOutputLabel();
-    var badge = document.getElementById("ffmpeg-badge");
+    let badge = document.getElementById("ffmpeg-badge");
     if (d.ffmpeg) {
       badge.textContent = "ffmpeg ready";
       badge.style.color = "var(--green)";

@@ -25,3 +25,9 @@ ignore = [
 quote-style = "double"
 indent-style = "space"
 line-ending = "auto"
+
+# Per-repo override: these helpers are defined inside a loop and called within the
+# same iteration, so B023 (late-binding closures) does not apply to them.
+[lint.per-file-ignores]
+"backend/inference.py" = ["B023"]
+"backend/recovery.py" = ["B023"]

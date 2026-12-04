@@ -11,7 +11,7 @@ function cancelQueuedJob(jobId) {
       if (!d.ok) {
         alert(d.error || "Could not cancel this recovery.");
       } else {
-        var btn = document.querySelector(`[data-recover="${CSS.escape(d.filepath)}"]`);
+        let btn = document.querySelector(`[data-recover="${CSS.escape(d.filepath)}"]`);
         if (btn && btn.textContent === "Queued") {
           btn.textContent = "Recover";
           btn.disabled = false;
@@ -191,7 +191,7 @@ function updateQueuePanel(jobs) {
       } else if (job.status === "failed" && job.error) {
         detail = escHtml(job.error);
       } else if (job.status === "recovering" && job.started_at) {
-        var elapsed = Math.floor(Date.now() / 1000 - job.started_at);
+        let elapsed = Math.floor(Date.now() / 1000 - job.started_at);
         detail = `${elapsed}s elapsed`;
       }
 
@@ -314,11 +314,11 @@ function updateInlineRows(jobs) {
         facts: job.result.facts,
         notes: job.result.notes,
       };
-      var ev = findIssue(job.filepath);
+      let ev = findIssue(job.filepath);
       // Replace only this file's row, found by its filename link. Matching
       // any row with a "Queued" button overwrote every other queued file's
       // row with this file when several were queued at once.
-      var link =
+      let link =
         ev && document.querySelector(`.issue-filename[data-reveal="${CSS.escape(job.filepath)}"]`);
       if (link) {
         link.closest(".issue-row").outerHTML = buildIssueRowHtml(ev);

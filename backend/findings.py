@@ -35,7 +35,7 @@ def _codec(details):
 
 
 def _resolution(text):
-    return text.replace("x", "×") if text else None
+    return text.replace("x", "×") if text else None  # noqa: RUF001
 
 
 # Said for every file whose moov is gone: the moov held all of this

@@ -78,22 +78,23 @@ function handleEvent(ev) {
       document.getElementById("p-total").textContent = ev.total;
       document.getElementById("p-current").textContent = "Checking files…";
       break;
-    case "scanning":
+    case "scanning": {
       document.getElementById("p-scanned").textContent = ev.scanned;
       document.getElementById("p-issues").textContent = ev.issues;
-      var fileText = ev.file || "";
+      let fileText = ev.file || "";
       if (ev.duration != null) {
-        var dm = Math.floor(ev.duration / 60);
-        var ds = Math.floor(ev.duration % 60);
+        let dm = Math.floor(ev.duration / 60);
+        let ds = Math.floor(ev.duration % 60);
         fileText += ` \u00b7 ${dm}:${ds < 10 ? "0" : ""}${ds}`;
       }
       document.getElementById("p-current").textContent = fileText;
       if (ev.total > 0) {
-        var pct = Math.round((ev.scanned / ev.total) * 100);
+        let pct = Math.round((ev.scanned / ev.total) * 100);
         document.getElementById("p-pct").textContent = `${pct}%`;
         document.getElementById("p-bar").style.width = `${pct}%`;
       }
       break;
+    }
     case "issue":
       addIssue(ev);
       document.getElementById("p-issues").textContent =
@@ -129,7 +130,7 @@ function upsertFolderGroup(dir) {
   var id = `fg-${CSS.escape(dir)}`;
   var existing = document.getElementById(id);
   if (existing) {
-    var fc = existing.querySelector(".fc");
+    let fc = existing.querySelector(".fc");
     if (fc) fc.textContent = `${folderData[dir].total} issues`;
     return;
   }
@@ -165,8 +166,8 @@ function scanDone(scanned, issues, wasCancelled) {
   document.getElementById("progress-section").style.display = "none";
 
   if (wasCancelled) {
-    var total = document.getElementById("p-total").textContent;
-    var notice = document.getElementById("scan-notice");
+    let total = document.getElementById("p-total").textContent;
+    let notice = document.getElementById("scan-notice");
     notice.style.display = "block";
     if (total === "?") {
       // Nothing was checked yet, so there are no results to summarize
@@ -274,7 +275,7 @@ function sortIssues(list) {
   return list.slice().sort((a, b) => {
     if (currentSort === "size") return (b.file_size || 0) - (a.file_size || 0) || byName(a, b);
     if (currentSort === "status") {
-      var sa = STATUS_ORDER[a.status],
+      let sa = STATUS_ORDER[a.status],
         sb = STATUS_ORDER[b.status];
       return (sa === undefined ? 9 : sa) - (sb === undefined ? 9 : sb) || byName(a, b);
     }

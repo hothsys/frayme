@@ -161,8 +161,8 @@ function browseTo(path) {
       var bc = document.getElementById("browse-breadcrumb");
       var parts = d.path.split("/").filter(Boolean);
       var html = `<span data-browse="/"${parts.length === 0 ? ' class="current"' : ""}>/</span>`;
-      for (var i = 0; i < parts.length; i++) {
-        var sub = `/${parts.slice(0, i + 1).join("/")}`;
+      for (let i = 0; i < parts.length; i++) {
+        let sub = `/${parts.slice(0, i + 1).join("/")}`;
         if (i === parts.length - 1) {
           html += ` <span class="current">${escHtml(parts[i])}</span>`;
         } else {
