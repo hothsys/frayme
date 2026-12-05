@@ -124,7 +124,7 @@ class RecoveredFiles(FrayTestCase):
 
     def test_no_donor_warns_about_orientation_and_frame_rate(self):
         result = self.recover(drop_moov(CLIPS.get("base"), self.damaged("clip.mp4")))
-        self.assertEqual(result["facts"], ["H.264", "640×360", "30 fps"])
+        self.assertEqual(result["facts"], ["H.264", "640×360", "30 fps"])  # noqa: RUF001
         warnings = [n["text"] for n in result["notes"] if n["level"] == "warn"]
         self.assertTrue(mentions(warnings, "Orientation unknown"))
         self.assertTrue(mentions(warnings, "30 fps is assumed"))

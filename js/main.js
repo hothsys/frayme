@@ -7,7 +7,7 @@ document.addEventListener("change", (e) => {
   var sel = e.target;
   if (!sel.classList?.contains("rotation-select")) return;
   if (sel.hasAttribute("data-rotation-for")) {
-    var path = sel.getAttribute("data-rotation-for");
+    let path = sel.getAttribute("data-rotation-for");
     if (sel.value === "") delete rotationChoice[path];
     else rotationChoice[path] = Number(sel.value);
     return;
@@ -56,7 +56,7 @@ document.addEventListener("click", (e) => {
   var copyTarget = e.target.closest("[data-copy]");
   if (copyTarget) {
     e.preventDefault();
-    var path = copyTarget.getAttribute("data-copy");
+    let path = copyTarget.getAttribute("data-copy");
     navigator.clipboard.writeText(path).then(() => {
       // A check mark for a moment, then the copy icon again
       copyTarget.innerHTML = CHECK_ICON;
@@ -117,7 +117,7 @@ checkFfmpeg();
 // Saved scans are listed but not loaded; the user picks one from the dropdown
 loadSavedScans().then((scans) => populateScanDropdown(scans, null));
 try {
-  var savedDir = localStorage.getItem("lastVideoScanDir");
+  let savedDir = localStorage.getItem("lastVideoScanDir");
   if (savedDir) {
     document.getElementById("dir-input").value = savedDir;
     watchMount(savedDir);

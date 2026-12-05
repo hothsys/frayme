@@ -237,10 +237,10 @@ function buildIssueRowHtml(ev) {
     }
   } else {
     reason = `<div class="issue-reason">${escHtml(ev.reason || "")}</div>`;
-    var canRecover =
+    let canRecover =
       ((ev.status === "no_moov" || ev.status === "corrupt") && !ev.details?.unrecoverable) ||
       !!ev.details?.salvageable;
-    var intactCopy = ev.details?.intact_copy;
+    let intactCopy = ev.details?.intact_copy;
     actions =
       (intactCopy
         ? '<button class="row-btn" data-reveal="' +
