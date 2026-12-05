@@ -1,6 +1,6 @@
 name: admiral-worlock-sweep
 # Thin caller: the job body lives in hothsys/.github (reusable-chief-sweep.yml).
-# Hourly nudges plus the 12:00 UTC daily digest on the pinned "Factory Digest" issue.
+# Runs only on workflow_dispatch, no schedule here. Modes: sweep (nudges) and digest (the daily Factory Digest section).
 on:
   workflow_dispatch:
     inputs:
