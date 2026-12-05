@@ -27,7 +27,7 @@ def js_can_recover(status, details):
     """
     with open(os.path.join(PROJECT_DIR, "js", "rows.js"), encoding="utf-8") as f:
         src = f.read()
-    m = re.search(r"var canRecover =(.*?);", src, re.S)
+    m = re.search(r"(?:var|let|const) canRecover =(.*?);", src, re.S)
     assert m, "canRecover not found in js/rows.js"
     expr = m.group(1)
     expr = re.sub(r"ev\.details\?\.(\w+)", r'details.get("\1")', expr)
