@@ -1,0 +1,11 @@
+name: admiral-worlock-digest
+# Thin caller: the job body lives in hothsys/.github (reusable-chief-digest.yml).
+# Runs only on workflow_dispatch, no schedule here. The daily digest on the pinned
+# "Factory Digest" issue.
+on:
+  workflow_dispatch:
+
+jobs:
+  digest:
+    uses: hothsys/.github/.github/workflows/reusable-chief-digest.yml@v2
+    secrets: inherit

@@ -1,28 +1,10 @@
 name: admiral-worlock-sweep
 # Thin caller: the job body lives in hothsys/.github (reusable-chief-sweep.yml).
-# Runs only on workflow_dispatch, no schedule here. Modes: sweep (nudges) and digest (the daily Factory Digest section).
+# Runs only on workflow_dispatch, no schedule here. The daily digest is chief-digest.yml.
 on:
   workflow_dispatch:
-    inputs:
-      mode:
-        description: "sweep = hourly nudges, digest = Factory Digest section"
-        required: true
-        default: sweep
-        type: choice
-        options:
-          - sweep
-          - digest
 
 jobs:
   sweep:
-    if: github.event.schedule == '17 0-11,13-23 * * *' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'sweep')
     uses: hothsys/.github/.github/workflows/reusable-chief-sweep.yml@v2
-    with:
-      mode: sweep
-    secrets: inherit
-  digest:
-    if: github.event.schedule == '17 12 * * *' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'digest')
-    uses: hothsys/.github/.github/workflows/reusable-chief-sweep.yml@v2
-    with:
-      mode: digest
     secrets: inherit
