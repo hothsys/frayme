@@ -4,6 +4,7 @@ Starts the real server on a free port. The mount-status stream never ends by
 design, so it isn't requested here.
 """
 
+import http.client
 import json
 import os
 import re
@@ -35,10 +36,15 @@ class ServerTestCase(FrayTestCase):
             return r.status, r.headers, r.read()
 
     def post(self, path, data):
+        # The UI posts from its own page, so the request carries the
+        # same-origin Origin header the guard requires.
         req = urllib.request.Request(
             self.base + path,
             data=json.dumps(data).encode(),
-            headers={"Content-Type": "application/json"},
+            headers={
+                "Content-Type": "application/json",
+                "Origin": self.base,
+            },
         )
         try:
             with urllib.request.urlopen(req, timeout=120) as r:
@@ -156,6 +162,44 @@ class Endpoints(ServerTestCase):
         self.assertEqual(code, 200, data)
         self.assertIn("Video fills", data["notes"][0]["text"])
         self.assertEqual(self.post("/api/file-details", {"filepath": "/nope.mp4"})[0], 404)
+
+
+class HostOrigin(ServerTestCase):
+    """Host and Origin allowlist, built from the server's own port."""
+
+    def raw(self, path, method="GET", body=None, headers=None):
+        # http.client, not urllib: it lets the test set Host and Origin
+        # exactly, including omitting Origin entirely.
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.server_address[1], timeout=120)
+        conn.request(method, path, body=body, headers=headers or {})
+        resp = conn.getresponse()
+        data = resp.read()
+        conn.close()
+        return resp.status, data
+
+    def test_foreign_host_rejected(self):
+        status, _ = self.raw("/api/status", headers={"Host": "evil.example"})
+        self.assertEqual(status, 403)
+        status, _ = self.raw(
+            "/api/cancel", method="POST", body=b"{}", headers={"Host": "evil.example"}
+        )
+        self.assertEqual(status, 403)
+
+    def test_foreign_or_missing_origin_rejected_on_post(self):
+        status, _ = self.raw(
+            "/api/cancel", method="POST", body=b"{}", headers={"Origin": "http://evil.example"}
+        )
+        self.assertEqual(status, 403)
+        status, _ = self.raw("/api/cancel", method="POST", body=b"{}")
+        self.assertEqual(status, 403)
+
+    def test_same_origin_post_allowed(self):
+        origin = f"http://127.0.0.1:{self.server.server_address[1]}"
+        status, body = self.raw(
+            "/api/cancel", method="POST", body=b"{}", headers={"Origin": origin}
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), {"ok": True})
 
 
 if __name__ == "__main__":

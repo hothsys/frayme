@@ -34,6 +34,49 @@ class FrameHandler(SimpleHTTPRequestHandler):
             self.send_header("Cache-Control", "no-cache")
         super().end_headers()
 
+    def _allowed_hosts(self):
+        # Built at request time from the actual bind port, so the guard and
+        # the UI stay in sync whatever port the server was started on.
+        port = self.server.server_address[1]
+        return {f"localhost:{port}", f"127.0.0.1:{port}", f"[::1]:{port}"}
+
+    def _allowed_origins(self):
+        return {f"http://{h}" for h in self._allowed_hosts()}
+
+    def _check_host(self):
+        # A foreign Host means DNS rebinding or a cross-site request, not
+        # the local UI, so it is rejected on every route.
+        host = self.headers.get("Host", "")
+        if host in self._allowed_hosts():
+            return True
+        logging.getLogger("frayme.http").warning(
+            "%s %s: rejected, unexpected Host %r",
+            self.command,
+            self._route_path(),
+            host,
+        )
+        return False
+
+    def _check_origin(self):
+        # Browsers always send Origin on POST; a missing one is a local
+        # non-browser client, which is not the UI either.
+        origin = self.headers.get("Origin")
+        if origin is not None and origin in self._allowed_origins():
+            return True
+        logging.getLogger("frayme.http").warning(
+            "%s %s: rejected, unexpected Origin %r",
+            self.command,
+            self._route_path(),
+            origin,
+        )
+        return False
+
+    def _reject_forbidden(self):
+        if self._route_path().startswith("/api/"):
+            self._send_json({"error": "Forbidden"}, 403)
+        else:
+            self.send_error(403)
+
     def _send_json(self, data, status=200):
         body = json.dumps(data, default=str).encode()
         self.send_response(status)
@@ -62,6 +105,8 @@ class FrameHandler(SimpleHTTPRequestHandler):
     def do_GET(self):
         path = self._route_path()
         try:
+            if not self._check_host():
+                return self._reject_forbidden()
             if path == "/api/scan":
                 self._handle_scan()
             elif path == "/api/export":
@@ -84,6 +129,10 @@ class FrameHandler(SimpleHTTPRequestHandler):
     def do_POST(self):
         path = self._route_path()
         try:
+            if not self._check_host():
+                return self._reject_forbidden()
+            if not self._check_origin():
+                return self._reject_forbidden()
             if path == "/api/cancel":
                 self._handle_cancel()
             elif path == "/api/reveal":
