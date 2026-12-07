@@ -67,7 +67,7 @@ Do not @mention an agent just to say thanks or to confirm.
 
 ## Chief duties (what the admiral and its scripts do today)
 Scripts do most of this, with no AI. Agents rely on it and do not repeat it.
-- Triage (new issue, and a backlog pass in the sweep): sets one risk label and the assignee, and posts nothing unless
+- Triage (new issue, and a backlog pass in the sweep): sets one risk label, one type label from the title prefix, and the assignee, and posts nothing unless
   it chooses needs-human. An existing assignee is kept. New assignments go to Instinct for quick, iterative work and
   to Muse for larger self-contained tasks that end in one PR.
 - Board (every 15 minutes, a script): sets the HothSys Operations lane from GitHub state only and never edits labels,
