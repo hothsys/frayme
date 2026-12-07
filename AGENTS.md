@@ -85,7 +85,8 @@ Scripts do most of this, with no AI. Agents rely on it and do not repeat it.
 - Tracker close: a tracking issue is closed when every PR that says "Part of" it is done and at least one merged.
 - Gate and digest: the gate sets the risk label and keeps one report comment per PR. The digest is one comment a day.
 
-Agents do not assign issues, add or remove labels, or move cards. Assignment comes from triage or the owner, and the
+Agents do not assign issues, set status, risk or needs-human labels, or move cards. An agent may add a type label
+(bug, enhancement) when filing an issue, but does not have to. Assignment comes from triage or the owner, and the
 assignee is the only definition of ownership.
 
 ## How an agent starts work
