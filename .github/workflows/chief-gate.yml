@@ -15,7 +15,7 @@ on:
 
 concurrency:
   group: gate-${{ github.event.pull_request.number || 'all' }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
 
 jobs:
   gate:
