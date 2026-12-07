@@ -140,6 +140,17 @@ def describe_damaged(filepath, status, details):
                 f"{(expected - size) / expected * 100:.0f}% is missing.",
             )
 
+    if status == "truncated" and details.get("moov_expected"):
+        expected, size = details["moov_expected"], details.get("file_size") or 0
+        if expected > size:
+            _note(
+                notes,
+                "warn",
+                f"The file stops at {_size(size)}, in the middle of its index (moov), "
+                f"which should run to {_size(expected)}. The video data before it is "
+                "probably intact, but the file cannot play without the index.",
+            )
+
     moov_survives = details.get("has_moov")
     if zeroed and not moov_survives:
         # Cameras that write the moov last keep it at the end, out of reach
