@@ -68,8 +68,8 @@ Do not @mention an agent just to say thanks or to confirm.
 ## Chief duties (what the admiral and its scripts do today)
 Scripts do most of this, with no AI. Agents rely on it and do not repeat it.
 - Triage (new issue, and a backlog pass in the sweep): sets one risk label, one type label from the title prefix, and the assignee, and posts nothing unless
-  it chooses needs-human. An existing assignee is kept. New assignments go to Instinct for quick, iterative work and
-  to Muse for larger self-contained tasks that end in one PR.
+  it chooses needs-human. An existing assignee is kept. New assignments go to @mindfazer for quick, iterative work and
+  to @VetchTheSpy for larger self-contained tasks that end in one PR.
 - Board (every 15 minutes, a script): sets the HothSys Operations lane from GitHub state only and never edits labels,
   issues or PRs. Done: closed or merged. Blocked: needs the owner, meaning an approved open PR waiting for his merge,
   or an open issue whose last Action Items block names him with an open item. In Review: an open PR, or an issue with
