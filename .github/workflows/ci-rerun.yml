@@ -3,7 +3,7 @@ name: ci-rerun
 # Re-runs a finished CI run once when a runner infrastructure error cancelled or failed it.
 on:
   workflow_run:
-    workflows: ["Tests", "Lint"]
+    workflows: ["Lint"]
     types: [completed]
 
 permissions:
