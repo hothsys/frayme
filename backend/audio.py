@@ -73,6 +73,15 @@ def _adts_header(frame_len, sample_rate, channels):
 _silence_cache = {}
 
 
+def _aac_bitrate(params):
+    """AAC bitrate in kbps for the donor's frame size and sample rate,
+    clamped to 16..320. One helper so the silence packet and the mux
+    can't drift apart."""
+    return max(
+        16, min(320, int(params["avg_frame_size"] * params["sample_rate"] * 8 / 1024 / 1000))
+    )
+
+
 def _silence_packet(params):
     """One raw AAC frame holding 1024 silent samples at the donor's rate
     and channels, encoded once with ffmpeg and reused. The caller wraps it
@@ -85,7 +94,7 @@ def _silence_packet(params):
     if has_ffmpeg():
         rate = params["sample_rate"]
         layout = "mono" if params["channels"] == 1 else "stereo"
-        bitrate = max(16, min(320, int(params["avg_frame_size"] * rate * 8 / 1024 / 1000)))
+        bitrate = _aac_bitrate(params)
         try:
             with tempfile.NamedTemporaryFile(suffix=".adts", delete=False) as tmp:
                 tmp_path = tmp.name

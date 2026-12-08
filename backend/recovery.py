@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from .audio import _build_audio_track, _check_audio
+from .audio import _aac_bitrate, _build_audio_track, _check_audio
 from .config import DEFAULT_OUTPUT_DIR
 from .decode import _check_decodes_cleanly, _decode_stats
 from .detect import _walk_avi
@@ -468,19 +468,7 @@ def recover_no_moov(filepath, donor_path, output_dir=None, data_range=None, info
                             ffmpeg_cmd += ["-display_rotation:v:0", str(rotation)]
                         ffmpeg_cmd += ["-f", ffmpeg_fmt, "-i", raw_path]
                         if with_audio:
-                            bitrate = max(
-                                16,
-                                min(
-                                    320,
-                                    int(
-                                        audio_params["avg_frame_size"]
-                                        * audio_params["sample_rate"]
-                                        * 8
-                                        / 1024
-                                        / 1000
-                                    ),
-                                ),
-                            )
+                            bitrate = _aac_bitrate(audio_params)
                             ffmpeg_cmd += [
                                 "-f",
                                 "wav",
