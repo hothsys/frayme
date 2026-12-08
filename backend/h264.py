@@ -262,13 +262,27 @@ def _plausible_slice_header(header, codec):
 
 
 def _scan_mdat_for_nals(
-    filepath, mdat_offset, mdat_size, nal_length_size=4, raw_data=False, codec="h264"
+    filepath,
+    mdat_offset,
+    mdat_size,
+    nal_length_size=4,
+    raw_data=False,
+    codec="h264",
+    return_gaps=False,
 ):
     """Scan mdat for length-prefixed NAL units, skipping audio chunks.
 
     Supports both H.264 and HEVC codecs. Reads through mmap.
     Returns list of (file_offset, nal_length) tuples where file_offset
     points to the NAL data (after the length prefix).
+
+    With return_gaps=True, returns (nal_entries, spans) instead, where
+    spans is every stretch of non-NAL data the scanner stepped over, in
+    scan order, as (offset, length, preceding_index). preceding_index is
+    the index into nal_entries of the NAL before the span, or -1 for the
+    span before the first NAL. In muxed files these spans are the audio
+    chunks interleaved between video frames; in carved files they can also
+    be foreign data, which the audio assembly rejects by decoding.
 
     Scanning only starts, and after a break only resumes, at a position where
     _CHAIN_MIN valid NALs chain together. Slice NALs must also have a
@@ -287,7 +301,7 @@ def _scan_mdat_for_nals(
 
     with open(filepath, "rb") as f:
         if os.fstat(f.fileno()).st_size == 0:
-            return []
+            return ([], []) if return_gaps else []
         m = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
     try:
         # Determine mdat data range
@@ -516,6 +530,8 @@ def _scan_mdat_for_nals(
             return None
 
         nal_entries = []
+        spans = []
+        last_end = None  # end of the last NAL appended, for gap spans
         pos = next_chain(data_start)
         trusted = True  # pos came from a full chain
         if pos is None:
@@ -523,10 +539,17 @@ def _scan_mdat_for_nals(
         while pos is not None and pos < data_end - nal_length_size:
             nal_len = nal_length(pos)
             if nal_len is not None:
+                if return_gaps:
+                    if last_end is None:
+                        if pos > data_start:
+                            spans.append((data_start, pos - data_start, -1))
+                    elif pos > last_end:
+                        spans.append((last_end, pos - last_end, len(nal_entries) - 1))
                 nal_entries.append((pos + nal_length_size, nal_len))
                 if trusted:
                     learn(pos, nal_len)
-                pos += nal_length_size + nal_len
+                last_end = pos + nal_length_size + nal_len
+                pos = last_end
             else:
                 lone = next_lone(pos)
                 if lone is not None:
@@ -537,6 +560,10 @@ def _scan_mdat_for_nals(
                         pos, trusted = next_keyframe(pos + 1), False
                     else:
                         pos, trusted = resume, True
+        if return_gaps:
+            if last_end is not None and last_end < data_end:
+                spans.append((last_end, data_end - last_end, len(nal_entries) - 1))
+            return nal_entries, spans
         return nal_entries
     finally:
         m.close()
@@ -769,6 +796,7 @@ def _write_annex_b_stream(
     vps_list=None,
     codec="h264",
     pictures=None,
+    picture_entries=None,
 ):
     """Write NAL units as an Annex-B stream (.h264 or .hevc).
 
@@ -781,7 +809,9 @@ def _write_annex_b_stream(
     Returns the number of NALs written. If pictures is a list, H.264
     pictures are appended to it in decode order as (is_idr, is_reference,
     poc_lsb, max_poc_lsb) for _apply_presentation_order; poc_lsb is None
-    when the order can't be read.
+    when the order can't be read. If picture_entries is a list, the
+    nal_entries index of each written picture is appended alongside, so
+    audio spans recorded by the scanner can be placed against pictures.
     """
     START_CODE = b"\x00\x00\x00\x01"
     count = 0
@@ -878,7 +908,7 @@ def _write_annex_b_stream(
         # AUD/SEI wait here until their frame is written, so a skipped or
         # missing frame doesn't leave an access unit without a picture
         pending = []
-        for nal_offset, nal_len in nal_entries[first_idr:]:
+        for i, (nal_offset, nal_len) in enumerate(nal_entries[first_idr:]):
             src.seek(nal_offset)
             data = src.read(nal_len)
             if not data:
@@ -980,6 +1010,8 @@ def _write_annex_b_stream(
                 pictures.append(
                     (nal_type in idr_types, bool(data[0] & 0x60)) + (order or (None, None))
                 )
+                if picture_entries is not None:
+                    picture_entries.append(first_idr + i)
 
     return count
 

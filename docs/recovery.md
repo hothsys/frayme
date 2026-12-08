@@ -4,7 +4,7 @@
 
 When a video has raw media data (`mdat`) but is missing its metadata index (`moov`):
 
-1. Scans the mdat for length-prefixed H.264 or HEVC NAL units, skipping the audio interleaved between them and any unrelated data
+1. Scans the mdat for length-prefixed H.264 or HEVC NAL units, recording the audio interleaved between them (and any unrelated data) as it goes
 2. Uses the file's own SPS/PPS parameter sets if it carries them, and collects all unique ones from healthy donor files
 3. Probes each candidate by test-decoding against the actual video data to find the correct match; for H.264 with no matching donor, infers the parameters from the frames themselves (trial decoding)
 4. Trims to the first IDR keyframe (skips orphaned P/B-frames that cause playback failures)
@@ -30,6 +30,6 @@ Every result, from any strategy, must pass the same decode test, so a file that 
 ## Limitations
 
 - Recovery is best-effort. Without a donor, H.264 parameters are inferred from the frames, but HEVC needs a donor from the same camera and mode
-- Recovered files from raw extraction are video-only (audio is kept for AVI salvage and when the moov survives)
+- Recovered files from raw extraction are video-only unless a donor from the same camera supplies the audio settings, in which case the audio between the video frames is recovered too (AAC only; gaps are filled with silence to keep sync)
 - Damaged stretches are dropped up to the next keyframe, so recovered videos can have gaps
 - A file mixing two recordings (common in carved files) keeps only the parts its parameters decode; without a donor, inference may fail on such files
