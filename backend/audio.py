@@ -21,6 +21,7 @@ import tempfile
 
 from .decode import _decode_stats
 from .h264 import _display_ranks
+from .paths import _option_safe_path
 from .tools import _ffmpeg_path, _ffprobe_path, has_ffmpeg, has_ffprobe
 
 SAMPLES_PER_FRAME = 1024  # AAC-LC
@@ -192,6 +193,15 @@ def _build_audio_track(filepath, spans, picture_entries, pictures, fps, params, 
     timing is sample-exact); the caller muxes it with the video and
     deletes it afterwards.
     """
+    _option_safe_path(filepath)
+    _option_safe_path(out_path)
+    # The input stays in its own directory after resolving links: the
+    # check sits here, in the function that opens the file, so it covers
+    # the read below.
+    in_dir = os.path.realpath(os.path.dirname(filepath) or ".")
+    filepath = os.path.realpath(filepath)
+    if not filepath.startswith(in_dir.rstrip(os.sep) + os.sep):
+        raise ValueError("input path escapes its directory")
     if not params or not spans or not pictures or not fps:
         return None
     try:
@@ -348,6 +358,16 @@ def _check_audio(path, expected_seconds, timeout=120):
     80% of the expected seconds. _decode_stats can't count audio frames
     (ffmpeg's progress line has no frame= for audio-only decodes), so the
     length check uses the stream duration from ffprobe instead."""
+    try:
+        _option_safe_path(path)
+    except ValueError:
+        return False
+    # Same confinement as the callers, repeated here: the check must sit
+    # in the function that hands the path to ffmpeg and ffprobe.
+    in_dir = os.path.realpath(os.path.dirname(path) or ".")
+    path = os.path.realpath(path)
+    if not path.startswith(in_dir.rstrip(os.sep) + os.sep):
+        return False
     if not has_ffmpeg() or not has_ffprobe() or expected_seconds <= 0:
         return False
     try:

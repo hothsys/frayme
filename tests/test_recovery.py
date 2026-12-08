@@ -11,7 +11,7 @@ import struct
 import subprocess
 import unittest
 
-from backend.recovery import _check_output_dir, _execute_recovery
+from backend.recovery import _check_output_dir, _execute_recovery, recover_no_moov
 from tests.fixtures import (
     CLIPS,
     HAS_X265,
@@ -156,6 +156,15 @@ class MissingMoov(RecoveryTestCase):
             any("No sound" in n["text"] for n in result.get("notes", [])),
             "notes should say there is no sound",
         )
+
+    def test_leading_dash_input_is_rejected(self):
+        # A file name starting with "-" would be parsed as an option by
+        # ffmpeg, so the recovery refuses it up front instead of passing
+        # it along.
+        with self.assertRaisesRegex(ValueError, "must not start with"):
+            recover_no_moov("-clip.mp4", "")
+        with self.assertRaisesRegex(ValueError, "must not start with"):
+            recover_no_moov("/tmp/-clip.mp4", "")
 
     def test_without_donor_infers_parameters(self):
         path = drop_moov(CLIPS.get("base"), self.damaged("clip.mp4"))

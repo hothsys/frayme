@@ -13,6 +13,7 @@ from backend.audio import (
 )
 from backend.h264 import _scan_mdat_for_nals, _write_annex_b_stream
 from backend.mp4 import _extract_audio_params, _extract_avcc_params, _extract_moov
+from backend.paths import _option_safe_path
 from tests.fixtures import (
     CLIPS,
     FrayTestCase,
@@ -186,6 +187,26 @@ class CheckAudio(FrayTestCase):
         self.assertTrue(_check_audio(donor, 4.0))
         self.assertFalse(_check_audio(donor, 100.0))
         self.assertFalse(_check_audio(CLIPS.get("noaudio", audio=False), 4.0))
+
+
+class PathValidation(unittest.TestCase):
+    def test_option_safe_path_accepts_normal_paths(self):
+        self.assertEqual(_option_safe_path("clip.mp4"), "clip.mp4")
+        self.assertEqual(_option_safe_path("/tmp/clip.mp4"), "/tmp/clip.mp4")
+
+    def test_option_safe_path_rejects_leading_dash(self):
+        for bad in ("-clip.mp4", "/tmp/-clip.mp4", "-", ""):
+            with self.assertRaises(ValueError, msg=bad):
+                _option_safe_path(bad)
+
+    def test_check_audio_rejects_leading_dash_path(self):
+        self.assertFalse(_check_audio("-clip.mp4", 4.0))
+        self.assertFalse(_check_audio("/tmp/-clip.mp4", 4.0))
+
+    def test_build_audio_track_rejects_leading_dash_input(self):
+        with self.assertRaises(ValueError):
+            _build_audio_track("-clip.mp4", [], [], [], "30", None, "track.wav")
+        self.assertIsNone(_build_audio_track("clip.mp4", [], [], [], "30", None, "track.wav"))
 
 
 if __name__ == "__main__":

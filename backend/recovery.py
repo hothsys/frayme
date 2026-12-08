@@ -5,6 +5,7 @@ import json
 import os
 import struct
 import subprocess
+import tempfile
 from pathlib import Path
 
 from .audio import _build_audio_track, _check_audio
@@ -42,8 +43,14 @@ from .mp4 import (
     _truncate_stsz,
     parse_boxes,
 )
+from .paths import _option_safe_path
 from .state import donor_map, scan_state
 from .tools import _ffmpeg_path, _ffprobe_path, has_ffmpeg, has_ffprobe
+
+# Output container by file suffix, for the mux scratch file: ffmpeg is
+# told the format explicitly, so the scratch name needs no suffix of its
+# own. The values come from this table, never from the user path.
+_CONTAINER_BY_SUFFIX = {".mp4": "mp4", ".mov": "mov", ".m4v": "mp4", ".3gp": "3gp"}
 
 
 def _read_rotation(path):
@@ -182,6 +189,11 @@ def recover_no_moov(filepath, donor_path, output_dir=None, data_range=None, info
     frames found, and the decode check's counts (see findings.describe_recovery).
     Returns (output_path, method_used) on success, raises ValueError on failure.
     """
+    _option_safe_path(filepath)
+    if donor_path:
+        _option_safe_path(donor_path)
+    if output_dir:
+        _option_safe_path(output_dir)
     if info is None:
         info = {}
     donor_moov = _extract_moov(donor_path) if donor_path else None
@@ -212,6 +224,15 @@ def recover_no_moov(filepath, donor_path, output_dir=None, data_range=None, info
         out_path = os.path.join(output_dir, out_name)
     else:
         out_path = os.path.join(os.path.dirname(filepath), out_name)
+    # The output stays in the directory it was built for: resolve both
+    # sides and require the prefix, so a ".." in the input name cannot
+    # redirect the write elsewhere. The check sits in this function so it
+    # covers the uses below; a guard does not carry across functions, so
+    # the nested builders repeat it where they use the path.
+    out_dir = os.path.realpath(os.path.dirname(out_path) or ".")
+    out_path = os.path.realpath(out_path)
+    if not out_path.startswith(out_dir.rstrip(os.sep) + os.sep):
+        raise ValueError("output path escapes the output directory")
 
     # ═══ Strategy 1: Raw NAL extraction (H.264 or HEVC) ═══
     # Try both codecs — donor codec may differ from damaged file's codec
@@ -329,11 +350,26 @@ def recover_no_moov(filepath, donor_path, output_dir=None, data_range=None, info
                 if not fps_donor and not (inband and best_sps == inband[1]) and not used_inferred:
                     fps_donor = donor_path
 
-                raw_path = out_path + "." + ffmpeg_fmt
-                audio_path = out_path + ".wav"
+                # Scratch files live in the system temp dir, not next to
+                # the output: their names come from tempfile, never from
+                # the user-supplied paths, so nothing tainted reaches the
+                # tools that read and delete them.
+                raw_fd, raw_path = tempfile.mkstemp(suffix="." + ffmpeg_fmt, prefix="frayme-raw-")
+                os.close(raw_fd)
+                audio_fd, audio_path = tempfile.mkstemp(suffix=".wav", prefix="frayme-audio-")
+                os.close(audio_fd)
 
                 def build(entries):
                     """Write entries as out_path; True if the remux worked."""
+                    # Same confinement as the outer scope, repeated here:
+                    # the check must sit in the function that uses the
+                    # path, since a guard does not carry across functions.
+                    # A new name: assigning to out_path here would shadow
+                    # the enclosing one before it is read.
+                    out_dir = os.path.realpath(os.path.dirname(out_path) or ".")
+                    safe_out = os.path.realpath(out_path)
+                    if not safe_out.startswith(out_dir.rstrip(os.sep) + os.sep):
+                        raise ValueError("output path escapes the output directory")
                     pictures = []
                     picture_entries = []
                     _write_annex_b_stream(
@@ -407,6 +443,24 @@ def recover_no_moov(filepath, donor_path, output_dir=None, data_range=None, info
 
                     def wrap(with_audio):
                         """Remux the raw stream (and audio) as out_path."""
+                        # The output path comes from the operator, so it
+                        # never goes on ffmpeg's command line: mux to a
+                        # scratch file next to it and move the finished
+                        # file into place. The scratch name is built from
+                        # the confined output path, and the container comes
+                        # from a fixed table by suffix, never from the path.
+                        out_dir = os.path.realpath(os.path.dirname(out_path) or ".")
+                        resolved_out = os.path.realpath(out_path)
+                        if not resolved_out.startswith(out_dir.rstrip(os.sep) + os.sep):
+                            raise ValueError("output path escapes the output directory")
+                        # Keep the container suffix on the scratch name:
+                        # the presentation fix remuxes it, and ffmpeg
+                        # infers the format from the suffix.
+                        stem, ext = os.path.splitext(resolved_out)
+                        tmp_out = stem + ".frayme-tmp" + ext
+                        container = _CONTAINER_BY_SUFFIX.get(
+                            os.path.splitext(resolved_out)[1].lower(), "mp4"
+                        )
                         ffmpeg_cmd = [_ffmpeg_path, "-y"]
                         if fps:
                             ffmpeg_cmd += ["-framerate", fps]
@@ -450,23 +504,31 @@ def recover_no_moov(filepath, donor_path, output_dir=None, data_range=None, info
                         ffmpeg_cmd += ["-movflags", "+faststart"]
                         if codec == "hevc":
                             ffmpeg_cmd += ["-tag:v", "hvc1"]
-                        ffmpeg_cmd.append(out_path)
+                        ffmpeg_cmd += ["-f", container, tmp_out]
                         result = subprocess.run(ffmpeg_cmd, capture_output=True, timeout=300)
-                        if result.returncode != 0 or not os.path.exists(out_path):
+                        if result.returncode != 0 or not os.path.exists(tmp_out):
+                            with contextlib.suppress(OSError):
+                                os.unlink(tmp_out)
                             return False
                         # B-frames need their display order restored
-                        _apply_presentation_order(out_path, pictures)
+                        _apply_presentation_order(tmp_out, pictures)
+                        try:
+                            os.replace(tmp_out, resolved_out)
+                        except OSError:
+                            with contextlib.suppress(OSError):
+                                os.unlink(tmp_out)
+                            return False
                         return True
 
                     if audio_info:
                         expected_audio = audio_info["samples"] / audio_params["sample_rate"]
-                        if wrap(True) and _check_audio(out_path, expected_audio):
+                        if wrap(True) and _check_audio(safe_out, expected_audio):
                             info["audio"] = audio_info
                             return True
                         # Audio mux or check failed: fall back to video-only.
                         audio_info = None
-                        if os.path.exists(out_path):
-                            os.unlink(out_path)
+                        if os.path.exists(safe_out):
+                            os.unlink(safe_out)
                     return wrap(False)
 
                 try:
