@@ -559,6 +559,8 @@ def check_video(filepath, should_stop=None):
         has_mdat = False
         mdat_offset = 0
         mdat_size = 0
+        moov_offset = 0
+        moov_size = 0
         ftyp_brand = ""
 
         for bt, off, sz in boxes:
@@ -571,6 +573,10 @@ def check_video(filepath, should_stop=None):
                 details["ftyp_brand"] = ftyp_brand
             elif bt == "moov":
                 has_moov = True
+                moov_offset = off
+                moov_size = sz
+                details["moov_offset"] = moov_offset
+                details["moov_size"] = moov_size
             elif bt == "mdat":
                 has_mdat = True
                 mdat_offset = off
@@ -581,6 +587,19 @@ def check_video(filepath, should_stop=None):
         details["has_ftyp"] = has_ftyp
         details["has_moov"] = has_moov
         details["has_mdat"] = has_mdat
+
+        if has_moov and moov_offset + moov_size > file_size:
+            # A recording stopped while the camera was writing the moov (moov at
+            # the end, the usual layout): ftyp and mdat are intact but the index
+            # is cut, so the file does not play. A box_size of 0 runs to the end
+            # of the file and passes. Checked before the duration is read.
+            details["moov_expected"] = moov_offset + moov_size
+            return (
+                "truncated",
+                f"File is truncated inside the moov atom (the index): it claims "
+                f"{moov_size:,} bytes but the file ends at {file_size:,}",
+                details,
+            )
 
         if has_moov:
             dur = _get_mvhd_duration(filepath)

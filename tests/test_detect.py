@@ -16,6 +16,7 @@ from tests.fixtures import (
     needs_ffmpeg,
     needs_x264,
     overwrite_junk,
+    top_boxes,
     ui_offers_recover,
     zero_head,
 )
@@ -55,6 +56,24 @@ class DetectMP4(FrayTestCase):
         path = cut_tail(CLIPS.get("fast", faststart=True), self.damaged("trunc.mp4"), 0.6)
         status, reason, _ = check_video(path)
         self.assertEqual(status, "truncated", reason)
+
+    def test_truncated_inside_moov_at_end(self):
+        # moov-at-end is the usual camera layout: ftyp and mdat are intact, the
+        # index is cut. This used to be reported ok.
+        src = CLIPS.get("base")
+        moov_offset, moov_size = next((o, z) for k, o, z in top_boxes(src) if k == "moov")
+        dst = self.damaged("cut_moov.mp4")
+        with open(src, "rb") as f, open(dst, "wb") as out:
+            out.write(f.read(moov_offset + moov_size // 2))
+        status, reason, details = check_video(dst)
+        self.assertEqual(status, "truncated", reason)
+        self.assertEqual(details["moov_expected"], moov_offset + moov_size)
+        self.assertNotIn("duration", details)
+
+    def test_complete_moov_at_end_is_still_ok(self):
+        status, reason, details = check_video(CLIPS.get("base"))
+        self.assertEqual(status, "ok", reason)
+        self.assertNotIn("moov_expected", details)
 
     def test_zeroed_header(self):
         path = zero_head(CLIPS.get("base"), self.damaged("zeroed.mp4"), 4096)

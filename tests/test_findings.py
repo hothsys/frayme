@@ -66,6 +66,14 @@ class DamagedFiles(FrayTestCase):
         found = describe(cut_tail(CLIPS.get("fast", faststart=True), self.damaged("clip.mp4"), 0.6))
         self.assertTrue(mentions(texts(found, "warn"), "% is missing"))
 
+    def test_cut_moov_says_the_index_is_cut(self):
+        src = CLIPS.get("base")
+        moov_offset, moov_size = next((o, z) for k, o, z in top_boxes(src) if k == "moov")
+        dst = self.damaged("clip.mp4")
+        with open(src, "rb") as f, open(dst, "wb") as out:
+            out.write(f.read(moov_offset + moov_size // 2))
+        self.assertTrue(mentions(texts(describe(dst), "warn"), "middle of its index (moov)"))
+
     def test_empty_file(self):
         path = self.damaged("empty.mov")
         open(path, "wb").close()
