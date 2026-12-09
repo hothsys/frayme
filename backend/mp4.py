@@ -305,6 +305,121 @@ def _extract_hvcc_params(moov_data):
     return None
 
 
+def _child_box(data, box_type):
+    """Body bytes (after the 8-byte header) of the first child box of the
+    given type, or None. data holds a box's children."""
+    for cbt, cpos, csz in _walk_box_children(data):
+        if cbt == box_type:
+            return data[cpos + 8 : cpos + csz]
+    return None
+
+
+def _esds_object_type(entry_data):
+    """Object type indication from an mp4a sample entry's esds child, or
+    None when there is no esds box or it can't be read. 0x40 is AAC."""
+    esds = _child_box(entry_data[36:], b"esds")
+    if esds is None or len(esds) < 4:
+        return None
+    pos = 4  # version/flags
+    try:
+        # Tag-length pairs (lengths use 7 bits per byte, high bit set to
+        # continue); ES_Descriptor (0x03), then DecoderConfig (0x04).
+        for want in (0x03, 0x04):
+            if pos >= len(esds) or esds[pos] != want:
+                return None
+            pos += 1
+            length = 0
+            while pos < len(esds):
+                b = esds[pos]
+                pos += 1
+                length = (length << 7) | (b & 0x7F)
+                if not b & 0x80:
+                    break
+            if want == 0x03:
+                pos += 3  # ES_ID (2) + flags (1)
+            else:
+                if pos >= len(esds):
+                    return None
+                return esds[pos]
+    except IndexError:
+        return None
+    return None
+
+
+def _extract_audio_params(moov_data):
+    """Audio settings from a donor moov: sample rate, channels, AAC frame
+    sizes. Navigates moov > trak(soun) > mdia > minf > stbl > stsd > mp4a
+    (and the same stbl's stsz for the sample sizes).
+
+    Returns dict with sample_rate, channels, frame_count, avg_frame_size,
+    min_frame_size, max_frame_size, or None when the moov has no AAC audio
+    track. AAC-LC is assumed when the entry carries no esds box; other
+    codecs (object type other than 0x40) are out of scope.
+    """
+    if not moov_data:
+        return None
+    moov_body = moov_data[8:]
+    for bt, tpos, tsz in _walk_box_children(moov_body):
+        if bt != b"trak":
+            continue
+        trak = moov_body[tpos + 8 : tpos + tsz]
+        mdia = _child_box(trak, b"mdia")
+        if mdia is None:
+            continue
+        hdlr = _child_box(mdia, b"hdlr")
+        if hdlr is None or len(hdlr) < 12 or hdlr[8:12] != b"soun":
+            continue
+        minf = _child_box(mdia, b"minf")
+        if minf is None:
+            continue
+        stbl = _child_box(minf, b"stbl")
+        if stbl is None:
+            continue
+        stsd = _child_box(stbl, b"stsd")
+        if stsd is None or len(stsd) < 8:
+            continue
+        entry = None
+        for ebt, epos, esz in _walk_box_children(stsd[8:]):
+            if ebt == b"mp4a":
+                entry = stsd[8 + epos : 8 + epos + esz]
+                break
+        if entry is None or len(entry) < 36:
+            continue
+        channels = struct.unpack(">H", entry[24:26])[0]
+        sample_rate = struct.unpack(">I", entry[32:36])[0] >> 16
+        if not channels or not sample_rate:
+            continue
+        obj = _esds_object_type(entry)
+        if obj is not None and obj != 0x40:
+            continue
+        stsz = _child_box(stbl, b"stsz")
+        if stsz is None or len(stsz) < 12:
+            continue
+        uniform = struct.unpack(">I", stsz[4:8])[0]
+        count = struct.unpack(">I", stsz[8:12])[0]
+        if count == 0:
+            continue
+        if uniform:
+            sizes = [uniform] * count
+        else:
+            sizes = [
+                struct.unpack(">I", stsz[12 + i * 4 : 16 + i * 4])[0]
+                for i in range(count)
+                if 12 + i * 4 + 4 <= len(stsz)
+            ]
+        if not sizes:
+            continue
+        return {
+            "sample_rate": sample_rate,
+            "channels": channels,
+            "frame_count": len(sizes),
+            "avg_frame_size": sum(sizes) / len(sizes),
+            "min_frame_size": min(sizes),
+            "max_frame_size": max(sizes),
+        }
+    return None
+
+
 def _scan_for_moov(filepath, start_offset):
     """Scan a file for a valid moov atom starting from start_offset.
 

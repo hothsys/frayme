@@ -51,7 +51,11 @@ _LOST_WITH_MOOV = [
         "No frame rate or timestamps: recovery takes the frame rate from a donor with "
         "the same camera settings, or assumes 30 fps.",
     ),
-    ("warn", "No sound: Frayme rebuilds only the video of files missing their index."),
+    (
+        "warn",
+        "No sound: the missing index held the audio settings, so the sound "
+        "can only come back with a donor from the same camera.",
+    ),
 ]
 
 
@@ -367,6 +371,18 @@ def describe_recovery(info, result, rotation_choice):
             + ", which players patch over.",
         )
 
+    audio = info.get("audio")
+    if audio and not result.get("video_only"):
+        filled = audio.get("silence", 0)
+        _note(
+            notes,
+            "info",
+            f"Sound recovered from the audio between the video frames "
+            f"({audio.get('frames', 0):,} frames"
+            + (f"; {filled:,} filled with silence" if filled else "")
+            + ").",
+        )
+
     if result.get("video_only"):
-        _note(notes, "warn", "No sound: audio isn't recovered from files missing their index.")
+        _note(notes, "warn", "No sound: no audio could be recovered from this file.")
     return {"facts": facts, "notes": notes}

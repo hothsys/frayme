@@ -7,9 +7,11 @@ whose first keyframe is lost restarts at the next one, 30 frames later.
 """
 
 import os
+import struct
+import subprocess
 import unittest
 
-from backend.recovery import _check_output_dir, _execute_recovery
+from backend.recovery import _check_output_dir, _execute_recovery, recover_no_moov
 from tests.fixtures import (
     CLIPS,
     HAS_X265,
@@ -27,6 +29,38 @@ from tests.fixtures import (
     sha256,
     zero_head,
 )
+
+
+def rms_contour(path, window=0.5):
+    """Per-window RMS loudness of a file's audio, decoded to mono PCM in
+    pure Python. The acceptance check for recovered audio: same contour
+    as the original means the same sound, in the same place."""
+    r = subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-i",
+            path,
+            "-map",
+            "0:a",
+            "-f",
+            "f32le",
+            "-ac",
+            "1",
+            "-ar",
+            "44100",
+            "-",
+        ],
+        capture_output=True,
+    )
+    samples = struct.unpack(f"<{len(r.stdout) // 4}f", r.stdout)
+    per_window = int(44100 * window)
+    contour = []
+    for i in range(0, len(samples) - per_window + 1, per_window):
+        chunk = samples[i : i + per_window]
+        contour.append((sum(x * x for x in chunk) / len(chunk)) ** 0.5)
+    return contour
 
 
 class RecoveryTestCase(FrayTestCase):
@@ -66,6 +100,71 @@ class MissingMoov(RecoveryTestCase):
         self.assertEqual(result["method"], "raw_nal_extraction")
         self.assertEqual(result.get("donor_used"), "donor.mp4")
         self.assertPlaysCleanly(result["output"], min_frames=115)
+
+    def test_audio_recovered_with_donor(self):
+        # Acceptance test for #14: drop the moov of a clip with known
+        # audio, recover with the original as donor, and compare the
+        # audio duration and loudness contour against the original.
+        self.add_donor()
+        original = CLIPS.get("base")
+        path = drop_moov(original, self.damaged("clip.mp4"))
+        result = self.recover(path)
+        self.assertEqual(result["method"], "raw_nal_extraction")
+        self.assertFalse(result["video_only"], "audio should be recovered")
+        self.assertPlaysCleanly(result["output"], min_frames=115)
+        audio = probe(result["output"], "codec_name,sample_rate,channels,duration", "a:0")
+        self.assertEqual(audio["codec_name"], "aac")
+        self.assertEqual(audio["sample_rate"], "44100")
+        self.assertEqual(audio["channels"], "1")
+        original_duration = float(probe(original, "duration", "a:0")["duration"])
+        self.assertAlmostEqual(
+            float(audio["duration"]), original_duration, delta=original_duration * 0.05
+        )
+        self.assertTrue(
+            any("Sound recovered" in n["text"] for n in result.get("notes", [])),
+            "notes should say the sound came back",
+        )
+        orig_contour = rms_contour(original)
+        new_contour = rms_contour(result["output"])
+        self.assertGreaterEqual(len(new_contour), len(orig_contour) - 1)
+        for orig_rms, new_rms in zip(orig_contour, new_contour):
+            self.assertAlmostEqual(new_rms, orig_rms, delta=orig_rms * 0.2)
+
+    def test_zeroed_moov_recovers_audio_with_donor(self):
+        # Same acceptance, with the moov zeroed in place instead of
+        # dropped: the head of the media is lost too, so the audio is
+        # shorter, but it is still there and still plays.
+        self.add_donor()
+        path = zero_head(CLIPS.get("fast", faststart=True), self.damaged("clip.mp4"), 60000)
+        result = self.recover(path)
+        self.assertEqual(result["method"], "raw_nal_extraction")
+        self.assertFalse(result["video_only"], "audio should be recovered")
+        self.assertPlaysCleanly(result["output"], min_frames=85)
+        audio = probe(result["output"], "codec_name,duration", "a:0")
+        self.assertEqual(audio["codec_name"], "aac")
+        self.assertGreater(float(audio["duration"]), 1.0)
+
+    def test_video_only_file_stays_video_only(self):
+        # A recording with no audio has no spans to recover: it stays
+        # video-only even when the donor has audio.
+        self.add_donor()
+        path = drop_moov(CLIPS.get("noaudio", audio=False), self.damaged("clip.mp4"))
+        result = self.recover(path)
+        self.assertTrue(result["video_only"])
+        self.assertPlaysCleanly(result["output"], min_frames=115)
+        self.assertTrue(
+            any("No sound" in n["text"] for n in result.get("notes", [])),
+            "notes should say there is no sound",
+        )
+
+    def test_leading_dash_input_is_rejected(self):
+        # A file name starting with "-" would be parsed as an option by
+        # ffmpeg, so the recovery refuses it up front instead of passing
+        # it along.
+        with self.assertRaisesRegex(ValueError, "must not start with"):
+            recover_no_moov("-clip.mp4", "")
+        with self.assertRaisesRegex(ValueError, "must not start with"):
+            recover_no_moov("/tmp/-clip.mp4", "")
 
     def test_without_donor_infers_parameters(self):
         path = drop_moov(CLIPS.get("base"), self.damaged("clip.mp4"))
