@@ -1,5 +1,6 @@
 """HTTP server: serves the web app and routes /api requests."""
 
+import contextlib
 import csv
 import io
 import json
@@ -20,6 +21,14 @@ from .recovery import _check_output_dir, _execute_recovery
 from .scan import scan_directory_gen
 from .state import APP_DIR, donor_lock, donor_map, donor_pool, scan_state
 from .tools import _ffmpeg_path, _ffprobe_path, has_ffmpeg, has_ffprobe
+
+# Caps on JSON request bodies, in bytes. A larger Content-Length claim is
+# refused with 413 instead of being read. /api/load-scan carries a whole scan
+# result set, so it gets more headroom: at roughly 1 KB per issue entry
+# (filepath, status, reason, details), 64 MB covers tens of thousands of
+# damaged files from one scan.
+MAX_JSON_BODY = 1_048_576
+MAX_LOAD_SCAN_BODY = 64 * 1024 * 1024
 
 # ─── HTTP handler ─────────────────────────────────────────────────────────────
 
@@ -85,8 +94,27 @@ class FrameHandler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _read_json_body(self):
-        length = int(self.headers.get("Content-Length", 0))
+    def _read_json_body(self, max_bytes=MAX_JSON_BODY):
+        """Parsed JSON body, or {} for an empty one. A missing Content-Length
+        reads as 0 (js/scan.js posts /api/cancel with no body). A malformed or
+        negative value gets a 400, and a claim over max_bytes gets a 413 with
+        the connection closed, without reading the body. Both error cases send
+        the response here and return None, so the caller stops."""
+        raw = self.headers.get("Content-Length")
+        if raw is None:
+            return {}
+        try:
+            length = int(raw)
+        except ValueError:
+            self._send_json({"error": "Invalid Content-Length"}, 400)
+            return None
+        if length < 0:
+            self._send_json({"error": "Invalid Content-Length"}, 400)
+            return None
+        if length > max_bytes:
+            self.close_connection = True
+            self._send_json({"error": "Request body too large"}, 413)
+            return None
         if length == 0:
             return {}
         try:
@@ -159,6 +187,13 @@ class FrameHandler(SimpleHTTPRequestHandler):
                 self.send_error(404)
         except (ConnectionResetError, BrokenPipeError):
             pass
+        except Exception:
+            # A raised handler still gets a response instead of dropping the
+            # connection (same guard as docucloak#22). The client gets a fixed
+            # message; details go to the log only, so internals never leak.
+            logging.getLogger("frayme.http").exception("unhandled error in do_POST %s", self.path)
+            with contextlib.suppress(Exception):
+                self._send_json({"error": "internal error"}, 500)
 
     # ── Handler methods ──
 
@@ -308,6 +343,8 @@ class FrameHandler(SimpleHTTPRequestHandler):
 
     def _handle_reveal(self):
         data = self._read_json_body()
+        if data is None:
+            return
         filepath = data.get("filepath", "")
         if not filepath or not os.path.exists(filepath):
             return self._send_json({"error": "File not found"}, 404)
@@ -338,7 +375,10 @@ class FrameHandler(SimpleHTTPRequestHandler):
         # A previous scan picked in the browser becomes the results Export uses
         if scan_state.get("running"):
             return self._send_json({"error": "A scan is running"}, 409)
-        results = self._read_json_body().get("results")
+        data = self._read_json_body(MAX_LOAD_SCAN_BODY)
+        if data is None:
+            return
+        results = data.get("results")
         if not isinstance(results, list):
             return self._send_json({"error": "No results provided"}, 400)
         scan_state["results"] = results
@@ -347,7 +387,10 @@ class FrameHandler(SimpleHTTPRequestHandler):
     def _handle_file_details(self):
         # The slow part of a damaged file's description (a scan of all its
         # media data), run when the user opens the row's details
-        filepath = self._read_json_body().get("filepath", "")
+        data = self._read_json_body()
+        if data is None:
+            return
+        filepath = data.get("filepath", "")
         if (
             not filepath
             or not os.path.isfile(filepath)
@@ -373,6 +416,8 @@ class FrameHandler(SimpleHTTPRequestHandler):
         # they become donor candidates for the damaged file's folder, and SPS
         # probing picks the one that matches
         data = self._read_json_body()
+        if data is None:
+            return
         filepath = data.get("filepath", "")
         donor_dir = os.path.expanduser(data.get("donor_dir", "").strip())
         if not filepath or not os.path.isdir(donor_dir):
@@ -404,6 +449,8 @@ class FrameHandler(SimpleHTTPRequestHandler):
 
     def _handle_set_donor(self):
         data = self._read_json_body()
+        if data is None:
+            return
         filepath = data.get("filepath", "")
         if not filepath or not os.path.exists(filepath):
             return self._send_json({"error": "File not found"}, 404)
@@ -414,6 +461,8 @@ class FrameHandler(SimpleHTTPRequestHandler):
 
     def _handle_recover(self):
         data = self._read_json_body()
+        if data is None:
+            return
         filepath = data.get("filepath", "")
         donor_override = data.get("donor", "")
 
@@ -433,6 +482,8 @@ class FrameHandler(SimpleHTTPRequestHandler):
 
     def _handle_recover_queue(self):
         data = self._read_json_body()
+        if data is None:
+            return
         code, payload = enqueue_job(
             data.get("filepath", ""),
             data.get("donor", ""),
@@ -446,11 +497,16 @@ class FrameHandler(SimpleHTTPRequestHandler):
 
     def _handle_rotate_output(self):
         data = self._read_json_body()
+        if data is None:
+            return
         code, payload = rotate_output(data.get("output", ""), data.get("rotation"))
         self._send_json(payload, code)
 
     def _handle_recover_cancel(self):
-        job_id = str(self._read_json_body().get("job_id", ""))
+        data = self._read_json_body()
+        if data is None:
+            return
+        job_id = str(data.get("job_id", ""))
         code, payload = cancel_job(job_id)
         self._send_json(payload, code)
 

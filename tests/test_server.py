@@ -15,7 +15,7 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 
 from backend import jobs
-from backend.server import FrameHandler
+from backend.server import MAX_JSON_BODY, MAX_LOAD_SCAN_BODY, FrameHandler
 from tests.fixtures import CLIPS, PROJECT_DIR, FrayTestCase, drop_moov, needs_ffmpeg, needs_x264
 
 
@@ -204,3 +204,84 @@ class HostOrigin(ServerTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ContentLength(ServerTestCase):
+    """frayme#48: a malformed Content-Length gets a 400 instead of dropping
+    the request, and bodies are capped with a 413."""
+
+    def raw_post(self, path, content_length=None, body=None):
+        """POST with an exact Content-Length header (or none), returning the
+        (response, connection) so the caller can check what happened next."""
+        port = self.server.server_address[1]
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.putrequest("POST", path)
+        conn.putheader("Host", f"127.0.0.1:{port}")
+        conn.putheader("Origin", self.base)
+        if content_length is not None:
+            conn.putheader("Content-Length", content_length)
+        conn.endheaders()
+        if body is not None:
+            conn.send(body)
+        return conn.getresponse(), conn
+
+    def test_malformed_content_length_is_400(self):
+        resp, conn = self.raw_post("/api/reveal", "abc", b"{}")
+        try:
+            self.assertEqual(resp.status, 400)
+        finally:
+            conn.close()
+
+    def test_negative_content_length_is_400(self):
+        resp, conn = self.raw_post("/api/reveal", "-1", b"{}")
+        try:
+            self.assertEqual(resp.status, 400)
+        finally:
+            conn.close()
+
+    def test_missing_content_length_reads_as_zero(self):
+        # js/scan.js posts /api/cancel with no body, so no header reads as 0,
+        # not a 400: queue-clear takes no input and answers ok.
+        resp, conn = self.raw_post("/api/recover-queue-clear")
+        try:
+            self.assertEqual(resp.status, 200)
+        finally:
+            conn.close()
+
+    def test_oversized_claim_is_413(self):
+        # Only the headers go out, no body: the 413 must come back promptly,
+        # which proves the server did not wait to read the claimed 1 MB + 1.
+        resp, conn = self.raw_post("/api/reveal", str(MAX_JSON_BODY + 1))
+        try:
+            self.assertEqual(resp.status, 413)
+            resp.read()
+        finally:
+            conn.close()
+
+    def test_load_scan_accepts_over_the_default_cap(self):
+        # A whole scan result set gets the higher cap: a body over 1 MB but
+        # under 64 MB is accepted.
+        body = json.dumps({"results": [{"filepath": "x" * MAX_JSON_BODY}]}).encode()
+        resp, conn = self.raw_post("/api/load-scan", str(len(body)), body)
+        try:
+            self.assertEqual(resp.status, 200)
+        finally:
+            conn.close()
+
+    def test_load_scan_over_its_cap_is_413(self):
+        resp, conn = self.raw_post("/api/load-scan", str(MAX_LOAD_SCAN_BODY + 1))
+        try:
+            self.assertEqual(resp.status, 413)
+            resp.read()
+        finally:
+            conn.close()
+
+    def test_normal_body_still_works(self):
+        # A valid body parses: /api/reveal answers 404 for the missing file,
+        # not 400, so the body was accepted.
+        body = json.dumps({"filepath": "/nonexistent"}).encode()
+        resp, conn = self.raw_post("/api/reveal", str(len(body)), body)
+        try:
+            self.assertEqual(resp.status, 404)
+        finally:
+            conn.close()
