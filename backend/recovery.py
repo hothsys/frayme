@@ -971,6 +971,11 @@ def recover_leading_zeros(filepath, donor_path=None, output_dir=None, info=None)
     info: optional dict, as for recover_no_moov.
     Returns (output_path, method_used), raises ValueError on failure.
     """
+    _option_safe_path(filepath)
+    if donor_path:
+        _option_safe_path(donor_path)
+    if output_dir:
+        _option_safe_path(output_dir)
     if info is None:
         info = {}
     file_size = os.path.getsize(filepath)
@@ -1004,6 +1009,13 @@ def recover_leading_zeros(filepath, donor_path=None, output_dir=None, info=None)
         out_path = os.path.join(output_dir, out_name)
     else:
         out_path = os.path.join(os.path.dirname(filepath), out_name)
+    # The output stays in the directory it was built for: resolve both
+    # sides and require the prefix, so a ".." in the input name cannot
+    # redirect the write elsewhere. Same confinement as recover_no_moov.
+    out_dir = os.path.realpath(os.path.dirname(out_path) or ".")
+    out_path = os.path.realpath(out_path)
+    if not out_path.startswith(out_dir.rstrip(os.sep) + os.sep):
+        raise ValueError("output path escapes the output directory")
 
     failure = None  # why the last strategy's output was rejected
 
