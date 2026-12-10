@@ -1,0 +1,25 @@
+name: Tests
+# Runs the unittest suite on PRs and pushes to main (#44). Advisory for now:
+# this job is not a required check, so a red run does not block a merge.
+# Once the run is stable, make it required and remove this note.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Run tests
+        run: python3 -m unittest discover tests
