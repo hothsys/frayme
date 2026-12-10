@@ -11,7 +11,12 @@ import struct
 import subprocess
 import unittest
 
-from backend.recovery import _check_output_dir, _execute_recovery, recover_no_moov
+from backend.recovery import (
+    _check_output_dir,
+    _execute_recovery,
+    recover_leading_zeros,
+    recover_no_moov,
+)
 from tests.fixtures import (
     CLIPS,
     HAS_X265,
@@ -221,6 +226,14 @@ class HEVC(RecoveryTestCase):
 @needs_ffmpeg
 @needs_x264
 class ZeroedHeader(RecoveryTestCase):
+    def test_leading_dash_input_is_rejected(self):
+        # Same refusal as recover_no_moov: a name starting with "-" would be
+        # parsed as an option by ffmpeg, so it is refused up front.
+        with self.assertRaisesRegex(ValueError, "must not start with"):
+            recover_leading_zeros("-clip.mp4")
+        with self.assertRaisesRegex(ValueError, "must not start with"):
+            recover_leading_zeros("/tmp/-clip.mp4")
+
     """Card or filesystem damage that wipes the start of a file."""
 
     def test_moov_at_end_survives_without_donor(self):
