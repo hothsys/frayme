@@ -39,6 +39,22 @@ _HEVC_NAL_MAX.update(
 )  # SEI
 
 
+_H264_SLICE_TYPES = {1, 5}
+_HEVC_SLICE_TYPES = set(range(10)) | set(range(16, 22))
+
+
+def _scan_tables(codec):
+    """Codec-derived scan tables: (max NAL sizes, NAL header size, slice types)."""
+    if codec == "hevc":
+        return _HEVC_NAL_MAX, 2, _HEVC_SLICE_TYPES
+    return _H264_NAL_MAX, 1, _H264_SLICE_TYPES
+
+
+# Lone slices are only searched this far ahead: past that, the stream has
+# moved on and the candidate is other data.
+_LONE_GAP = 256 * 1024
+
+
 # A position counts as video only if this many valid NALs chain from it. Two
 # was not enough: random data (audio, other files in carved recoveries)
 # regularly chained twice and yielded multi-megabyte junk "NALs".
@@ -261,6 +277,220 @@ def _plausible_slice_header(header, codec):
     return pps_id is not None and pps_id <= 255
 
 
+def _nal_length_at(m, pos, data_end, nal_length_size, codec):
+    """Length of a valid NAL at pos (pointing at its length prefix), else None."""
+    max_sizes, header_size, slice_types = _scan_tables(codec)
+    hdr_pos = pos + nal_length_size
+    if hdr_pos + header_size > data_end:
+        return None
+    nal_len = int.from_bytes(m[pos:hdr_pos], "big")
+    nal_byte = m[hdr_pos]
+    if nal_byte & 0x80:  # forbidden_zero_bit
+        return None
+    if codec == "hevc":
+        nal_type = (nal_byte >> 1) & 0x3F
+        # layer_id must be 0, nuh_temporal_id_plus1 must be >= 1
+        nal_byte2 = m[hdr_pos + 1]
+        if (nal_byte & 1) or (nal_byte2 >> 3) or not nal_byte2 & 7:
+            return None
+    else:
+        nal_type = nal_byte & 0x1F
+    limit = max_sizes.get(nal_type)
+    if limit is None or nal_len < header_size or nal_len > limit or hdr_pos + nal_len > data_end:
+        return None
+    if nal_type in slice_types and not _plausible_slice_header(
+        m[hdr_pos : hdr_pos + min(nal_len, 16)], codec
+    ):
+        return None
+    return nal_len
+
+
+def _is_aud(m, pos, nal_len, nal_length_size, codec):
+    # Access unit delimiter: fixed length, and the byte after the NAL
+    # header is 3 bits of picture type, a stop bit, then zeros
+    hdr_pos = pos + nal_length_size
+    if codec == "hevc":
+        return nal_len == 3 and (m[hdr_pos] >> 1) & 0x3F == 35 and m[hdr_pos + 2] & 0x1F == 0x10
+    return nal_len == 2 and m[hdr_pos] & 0x1F == 9 and m[hdr_pos + 1] & 0x1F == 0x10
+
+
+def _nal_payload_clean(m, pos, nal_len, nal_length_size):
+    # The spec forbids 00 00 00/01/02 inside a NAL (trailing zero
+    # padding aside); a random stretch of data rarely avoids them
+    start = pos + nal_length_size
+    body = m[start : start + nal_len].rstrip(b"\x00")
+    return (
+        b"\x00\x00\x00" not in body and b"\x00\x00\x01" not in body and b"\x00\x00\x02" not in body
+    )
+
+
+def _chain_at(m, pos, data_end, nal_length_size, codec):
+    first_is_aud = False
+    found = []
+    for i in range(_CHAIN_MIN):
+        nal_len = _nal_length_at(m, pos, data_end, nal_length_size, codec)
+        if nal_len is None:
+            # A delimiter plus one valid NAL is as specific as three
+            # NALs. Some cameras (Nikon) write delimiter + slice per
+            # frame with audio after every frame, so three never chain.
+            if first_is_aud and i == 2:
+                return True
+            # Two NALs with clean payloads: high-bitrate files often
+            # hold just two frames between audio chunks
+            return i == 2 and all(_nal_payload_clean(m, p, n, nal_length_size) for p, n in found)
+        if i == 0:
+            first_is_aud = _is_aud(m, pos, nal_len, nal_length_size, codec)
+        found.append((pos, nal_len))
+        pos += nal_length_size + nal_len
+        if pos >= data_end:
+            return True
+    return True
+
+
+def _candidate_pattern(codec, nal_length_size):
+    """Regex finding candidate NAL positions at C speed, or None.
+
+    With 4-byte lengths, a regex finds candidate positions: length < 8 MB
+    (top byte 0) followed by a NAL header of a valid type. The pattern is
+    a lookahead so matches can overlap: a false match in audio data that
+    starts a byte or two before a real frame would otherwise hide that
+    frame, and losing a reference frame breaks every frame up to the next
+    keyframe.
+    """
+    if nal_length_size != 4:
+        return None
+    max_sizes, _, _ = _scan_tables(codec)
+    if codec == "hevc":
+        first = bytes(sorted({t << 1 for t in max_sizes}))
+        return re.compile(rb"(?=\x00[\x00-\x7f][\s\S]{2}[" + re.escape(first) + rb"][\x01-\x07])")
+    first = bytes(sorted({(ref << 5) | t for ref in range(4) for t in max_sizes}))
+    return re.compile(rb"(?=\x00[\x00-\x7f][\s\S]{2}[" + re.escape(first) + rb"])")
+
+
+def _next_chain(m, start, data_end, candidate_re, nal_length_size, codec):
+    if candidate_re is not None:
+        for match in candidate_re.finditer(m, start, data_end):
+            if _chain_at(m, match.start(), data_end, nal_length_size, codec):
+                return match.start()
+        return None
+    _, header_size, _ = _scan_tables(codec)
+    for pos in range(start, data_end - nal_length_size - header_size):
+        if _chain_at(m, pos, data_end, nal_length_size, codec):
+            return pos
+    return None
+
+
+def _slice_first_pps(head, nal_type, codec):
+    """(first slice in picture, PPS id) from a 16-byte slice header."""
+    if codec == "hevc":
+        first = head[2] & 0x80
+        pps_id, _ = _read_ue(head, 17 + (1 if 16 <= nal_type <= 23 else 0))
+    else:
+        first_mb, bit = _read_ue(head, 8)
+        _, bit = _read_ue(head, bit)
+        pps_id, _ = _read_ue(head, bit)
+        first = first_mb == 0
+    return first, pps_id
+
+
+def _learn_slice(m, pos, nal_len, nal_length_size, codec, profile):
+    _, _, slice_types = _scan_tables(codec)
+    hdr_pos = pos + nal_length_size
+    nal_type = (m[hdr_pos] >> 1) & 0x3F if codec == "hevc" else m[hdr_pos] & 0x1F
+    if nal_type not in slice_types:
+        return
+    head = m[hdr_pos : hdr_pos + 16]
+    first, pps_id = _slice_first_pps(head, nal_type, codec)
+    profile["pps_ids"].add(pps_id)
+    if not first:
+        profile["multi_slice"] = True
+
+
+def _lone_slice(m, pos, data_end, nal_length_size, codec, profile):
+    nal_len = _nal_length_at(m, pos, data_end, nal_length_size, codec)
+    if nal_len is None:
+        return None
+    _, _, slice_types = _scan_tables(codec)
+    hdr_pos = pos + nal_length_size
+    nal_type = (m[hdr_pos] >> 1) & 0x3F if codec == "hevc" else m[hdr_pos] & 0x1F
+    if nal_type not in slice_types:
+        return None
+    head = m[hdr_pos : hdr_pos + 16]
+    first, pps_id = _slice_first_pps(head, nal_type, codec)
+    if pps_id not in profile["pps_ids"]:
+        return None
+    if not first and not profile["multi_slice"]:
+        return None
+    if not _nal_payload_clean(m, pos, nal_len, nal_length_size):
+        return None
+    return nal_len
+
+
+def _next_lone(m, start, data_end, candidate_re, nal_length_size, codec, profile, hops=2):
+    if not profile["pps_ids"] or candidate_re is None:
+        return None
+    for match in candidate_re.finditer(m, start, min(start + _LONE_GAP, data_end)):
+        cand = match.start()
+        nal_len = _lone_slice(m, cand, data_end, nal_length_size, codec, profile)
+        if nal_len is None:
+            continue
+        end = cand + nal_length_size + nal_len
+        if (
+            hops == 0
+            or end >= data_end - nal_length_size
+            or _nal_length_at(m, end, data_end, nal_length_size, codec) is not None
+            or _next_lone(m, end, data_end, candidate_re, nal_length_size, codec, profile, hops - 1)
+            is not None
+        ):
+            return cand
+    return None
+
+
+def _next_keyframe(m, start, data_end, candidate_re, nal_length_size, codec, profile):
+    # Last resort when no chain lies ahead: in files with audio after
+    # every frame, chains only occur where a frame happens to carry
+    # an SEI or parameter sets, often just at the very start. If that
+    # stretch is lost (zeroed header, foreign data in a carved file),
+    # anchor on a keyframe slice instead: the first slice of an IDR
+    # picture with a clean payload, followed by three more frames that
+    # fit the same stream. The decode check still judges the result.
+    if candidate_re is None:
+        return None
+    idr_types = (19, 20) if codec == "hevc" else (5,)
+    for match in candidate_re.finditer(m, start, data_end):
+        cand = match.start()
+        nal_len = _nal_length_at(m, cand, data_end, nal_length_size, codec)
+        if nal_len is None:
+            continue
+        hdr_pos = cand + nal_length_size
+        nal_type = (m[hdr_pos] >> 1) & 0x3F if codec == "hevc" else m[hdr_pos] & 0x1F
+        if nal_type not in idr_types or not _nal_payload_clean(m, cand, nal_len, nal_length_size):
+            continue
+        head = m[hdr_pos : hdr_pos + 16]
+        first, pps_id = _slice_first_pps(head, nal_type, codec)
+        if not first or pps_id is None:
+            continue
+        known = set(profile["pps_ids"])
+        if known and pps_id not in known:
+            continue
+        profile["pps_ids"].add(pps_id)
+        if (
+            _next_lone(
+                m,
+                cand + nal_length_size + nal_len,
+                data_end,
+                candidate_re,
+                nal_length_size,
+                codec,
+                profile,
+            )
+            is not None
+        ):
+            return cand
+        profile["pps_ids"] = known
+    return None
+
+
 def _scan_mdat_for_nals(
     filepath,
     mdat_offset,
@@ -294,11 +524,6 @@ def _scan_mdat_for_nals(
     header to skip). Used for leading-zero recovery where the box header
     was destroyed.
     """
-
-    max_sizes = _HEVC_NAL_MAX if codec == "hevc" else _H264_NAL_MAX
-    header_size = 2 if codec == "hevc" else 1
-    slice_types = set(range(10)) | set(range(16, 22)) if codec == "hevc" else {1, 5}
-
     with open(filepath, "rb") as f:
         if os.fstat(f.fileno()).st_size == 0:
             return ([], []) if return_gaps else []
@@ -312,111 +537,7 @@ def _scan_mdat_for_nals(
             data_start = mdat_offset + (16 if box_sz == 1 else 8)
         data_end = min(mdat_offset + mdat_size, len(m))
 
-        def nal_length(pos):
-            """Length of a valid NAL at pos (pointing at its length prefix), else None."""
-            hdr_pos = pos + nal_length_size
-            if hdr_pos + header_size > data_end:
-                return None
-            nal_len = int.from_bytes(m[pos:hdr_pos], "big")
-            nal_byte = m[hdr_pos]
-            if nal_byte & 0x80:  # forbidden_zero_bit
-                return None
-            if codec == "hevc":
-                nal_type = (nal_byte >> 1) & 0x3F
-                # layer_id must be 0, nuh_temporal_id_plus1 must be >= 1
-                nal_byte2 = m[hdr_pos + 1]
-                if (nal_byte & 1) or (nal_byte2 >> 3) or not nal_byte2 & 7:
-                    return None
-            else:
-                nal_type = nal_byte & 0x1F
-            limit = max_sizes.get(nal_type)
-            if (
-                limit is None
-                or nal_len < header_size
-                or nal_len > limit
-                or hdr_pos + nal_len > data_end
-            ):
-                return None
-            if nal_type in slice_types and not _plausible_slice_header(
-                m[hdr_pos : hdr_pos + min(nal_len, 16)], codec
-            ):
-                return None
-            return nal_len
-
-        def is_aud(pos, nal_len):
-            # Access unit delimiter: fixed length, and the byte after the NAL
-            # header is 3 bits of picture type, a stop bit, then zeros
-            hdr_pos = pos + nal_length_size
-            if codec == "hevc":
-                return (
-                    nal_len == 3
-                    and (m[hdr_pos] >> 1) & 0x3F == 35
-                    and m[hdr_pos + 2] & 0x1F == 0x10
-                )
-            return nal_len == 2 and m[hdr_pos] & 0x1F == 9 and m[hdr_pos + 1] & 0x1F == 0x10
-
-        def clean_payload(pos, nal_len):
-            # The spec forbids 00 00 00/01/02 inside a NAL (trailing zero
-            # padding aside); a random stretch of data rarely avoids them
-            start = pos + nal_length_size
-            body = m[start : start + nal_len].rstrip(b"\x00")
-            return (
-                b"\x00\x00\x00" not in body
-                and b"\x00\x00\x01" not in body
-                and b"\x00\x00\x02" not in body
-            )
-
-        def chain_at(pos):
-            first_is_aud = False
-            found = []
-            for i in range(_CHAIN_MIN):
-                nal_len = nal_length(pos)
-                if nal_len is None:
-                    # A delimiter plus one valid NAL is as specific as three
-                    # NALs. Some cameras (Nikon) write delimiter + slice per
-                    # frame with audio after every frame, so three never chain.
-                    if first_is_aud and i == 2:
-                        return True
-                    # Two NALs with clean payloads: high-bitrate files often
-                    # hold just two frames between audio chunks
-                    return i == 2 and all(clean_payload(p, n) for p, n in found)
-                if i == 0:
-                    first_is_aud = is_aud(pos, nal_len)
-                found.append((pos, nal_len))
-                pos += nal_length_size + nal_len
-                if pos >= data_end:
-                    return True
-            return True
-
-        # With 4-byte lengths, a regex finds candidate positions at C speed:
-        # length < 8 MB (top byte 0) followed by a NAL header of a valid type.
-        # The pattern is a lookahead so matches can overlap: a false match
-        # in audio data that starts a byte or two before a real frame would
-        # otherwise hide that frame, and losing a reference frame breaks
-        # every frame up to the next keyframe.
-        candidate_re = None
-        if nal_length_size == 4:
-            if codec == "hevc":
-                first = bytes(sorted({t << 1 for t in max_sizes}))
-                candidate_re = re.compile(
-                    rb"(?=\x00[\x00-\x7f][\s\S]{2}[" + re.escape(first) + rb"][\x01-\x07])"
-                )
-            else:
-                first = bytes(sorted({(ref << 5) | t for ref in range(4) for t in max_sizes}))
-                candidate_re = re.compile(
-                    rb"(?=\x00[\x00-\x7f][\s\S]{2}[" + re.escape(first) + rb"])"
-                )
-
-        def next_chain(start):
-            if candidate_re is not None:
-                for match in candidate_re.finditer(m, start, data_end):
-                    if chain_at(match.start()):
-                        return match.start()
-                return None
-            for pos in range(start, data_end - nal_length_size - header_size):
-                if chain_at(pos):
-                    return pos
-            return None
+        candidate_re = _candidate_pattern(codec, nal_length_size)
 
         # Lone frames between audio chunks: ffmpeg-muxed files interleave a
         # little audio after every frame, so slices never chain. Once the
@@ -425,119 +546,21 @@ def _scan_mdat_for_nals(
         # payload) when the next two frames follow the same way: random
         # data rarely passes several times in a row.
         profile = {"pps_ids": set(), "multi_slice": False}
-        GAP = 256 * 1024
-
-        def learn(pos, nal_len):
-            hdr_pos = pos + nal_length_size
-            nal_type = (m[hdr_pos] >> 1) & 0x3F if codec == "hevc" else m[hdr_pos] & 0x1F
-            if nal_type not in slice_types:
-                return
-            head = m[hdr_pos : hdr_pos + 16]
-            if codec == "hevc":
-                first = head[2] & 0x80
-                pps_id, _ = _read_ue(head, 17 + (1 if 16 <= nal_type <= 23 else 0))
-            else:
-                first_mb, bit = _read_ue(head, 8)
-                _, bit = _read_ue(head, bit)
-                pps_id, _ = _read_ue(head, bit)
-                first = first_mb == 0
-            profile["pps_ids"].add(pps_id)
-            if not first:
-                profile["multi_slice"] = True
-
-        def lone_slice(pos):
-            nal_len = nal_length(pos)
-            if nal_len is None:
-                return None
-            hdr_pos = pos + nal_length_size
-            nal_type = (m[hdr_pos] >> 1) & 0x3F if codec == "hevc" else m[hdr_pos] & 0x1F
-            if nal_type not in slice_types:
-                return None
-            head = m[hdr_pos : hdr_pos + 16]
-            if codec == "hevc":
-                first = head[2] & 0x80
-                pps_id, _ = _read_ue(head, 17 + (1 if 16 <= nal_type <= 23 else 0))
-            else:
-                first_mb, bit = _read_ue(head, 8)
-                _, bit = _read_ue(head, bit)
-                pps_id, _ = _read_ue(head, bit)
-                first = first_mb == 0
-            if pps_id not in profile["pps_ids"]:
-                return None
-            if not first and not profile["multi_slice"]:
-                return None
-            if not clean_payload(pos, nal_len):
-                return None
-            return nal_len
-
-        def next_lone(start, hops=2):
-            if not profile["pps_ids"] or candidate_re is None:
-                return None
-            for match in candidate_re.finditer(m, start, min(start + GAP, data_end)):
-                cand = match.start()
-                nal_len = lone_slice(cand)
-                if nal_len is None:
-                    continue
-                end = cand + nal_length_size + nal_len
-                if (
-                    hops == 0
-                    or end >= data_end - nal_length_size
-                    or nal_length(end) is not None
-                    or next_lone(end, hops - 1) is not None
-                ):
-                    return cand
-            return None
-
-        idr_types = (19, 20) if codec == "hevc" else (5,)
-
-        def next_keyframe(start):
-            # Last resort when no chain lies ahead: in files with audio after
-            # every frame, chains only occur where a frame happens to carry
-            # an SEI or parameter sets, often just at the very start. If that
-            # stretch is lost (zeroed header, foreign data in a carved file),
-            # anchor on a keyframe slice instead: the first slice of an IDR
-            # picture with a clean payload, followed by three more frames that
-            # fit the same stream. The decode check still judges the result.
-            if candidate_re is None:
-                return None
-            for match in candidate_re.finditer(m, start, data_end):
-                cand = match.start()
-                nal_len = nal_length(cand)
-                if nal_len is None:
-                    continue
-                hdr_pos = cand + nal_length_size
-                nal_type = (m[hdr_pos] >> 1) & 0x3F if codec == "hevc" else m[hdr_pos] & 0x1F
-                if nal_type not in idr_types or not clean_payload(cand, nal_len):
-                    continue
-                head = m[hdr_pos : hdr_pos + 16]
-                if codec == "hevc":
-                    first = head[2] & 0x80
-                    pps_id, _ = _read_ue(head, 18)
-                else:
-                    first_mb, bit = _read_ue(head, 8)
-                    _, bit = _read_ue(head, bit)
-                    pps_id, _ = _read_ue(head, bit)
-                    first = first_mb == 0
-                if not first or pps_id is None:
-                    continue
-                known = set(profile["pps_ids"])
-                if known and pps_id not in known:
-                    continue
-                profile["pps_ids"].add(pps_id)
-                if next_lone(cand + nal_length_size + nal_len, hops=2) is not None:
-                    return cand
-                profile["pps_ids"] = known
-            return None
 
         nal_entries = []
         spans = []
         last_end = None  # end of the last NAL appended, for gap spans
-        pos = next_chain(data_start)
+        pos = _next_chain(m, data_start, data_end, candidate_re, nal_length_size, codec)
         trusted = True  # pos came from a full chain
         if pos is None:
-            pos, trusted = next_keyframe(data_start), False
+            pos, trusted = (
+                _next_keyframe(
+                    m, data_start, data_end, candidate_re, nal_length_size, codec, profile
+                ),
+                False,
+            )
         while pos is not None and pos < data_end - nal_length_size:
-            nal_len = nal_length(pos)
+            nal_len = _nal_length_at(m, pos, data_end, nal_length_size, codec)
             if nal_len is not None:
                 if return_gaps:
                     if last_end is None:
@@ -547,17 +570,28 @@ def _scan_mdat_for_nals(
                         spans.append((last_end, pos - last_end, len(nal_entries) - 1))
                 nal_entries.append((pos + nal_length_size, nal_len))
                 if trusted:
-                    learn(pos, nal_len)
+                    _learn_slice(m, pos, nal_len, nal_length_size, codec, profile)
                 last_end = pos + nal_length_size + nal_len
                 pos = last_end
             else:
-                lone = next_lone(pos)
+                lone = _next_lone(m, pos, data_end, candidate_re, nal_length_size, codec, profile)
                 if lone is not None:
                     pos, trusted = lone, False
                 else:
-                    resume = next_chain(pos + 1)
+                    resume = _next_chain(m, pos + 1, data_end, candidate_re, nal_length_size, codec)
                     if resume is None:
-                        pos, trusted = next_keyframe(pos + 1), False
+                        pos, trusted = (
+                            _next_keyframe(
+                                m,
+                                pos + 1,
+                                data_end,
+                                candidate_re,
+                                nal_length_size,
+                                codec,
+                                profile,
+                            ),
+                            False,
+                        )
                     else:
                         pos, trusted = resume, True
         if return_gaps:
@@ -787,6 +821,119 @@ def _decoding_signature(sps_list, pps_list):
     )
 
 
+_ANNEX_B_START_CODE = b"\x00\x00\x00\x01"
+
+
+def _nal_type(byte, codec):
+    """NAL unit type of a NAL header byte."""
+    if codec == "hevc":
+        return (byte >> 1) & 0x3F
+    return byte & 0x1F
+
+
+def _write_params(out, vps_list, sps_list, pps_list):
+    """Write VPS/SPS/PPS, each preceded by an Annex-B start code."""
+    for vps in vps_list:
+        out.write(_ANNEX_B_START_CODE)
+        out.write(vps)
+    for sps in sps_list:
+        out.write(_ANNEX_B_START_CODE)
+        out.write(sps)
+    for pps in pps_list:
+        out.write(_ANNEX_B_START_CODE)
+        out.write(pps)
+
+
+def _find_first_idr(filepath, nal_entries, idr_types, codec):
+    """Index of the first IDR keyframe; 0 when there is none.
+
+    Slices before it are orphaned P/B-frames without a reference, which
+    produce decode errors that break playback.
+    """
+    with open(filepath, "rb") as f:
+        for i, (offset, _length) in enumerate(nal_entries):
+            f.seek(offset)
+            b = f.read(1)
+            if b and _nal_type(b[0], codec) in idr_types:
+                return i
+    return 0
+
+
+def _param_maps(sps_list, pps_list, codec):
+    """SPS/PPS lookup maps for reading slice headers; empty for HEVC."""
+    sps_by_id, pps_by_id = {}, {}
+    if codec != "hevc":
+        for sps in sps_list:
+            info = _parse_h264_sps_order(sps)
+            if info:
+                sps_by_id[info["sps_id"]] = info
+        for pps in pps_list:
+            ids = _parse_h264_pps_ids(pps)
+            if ids:
+                pps_by_id[ids[0]] = ids[1]
+    return sps_by_id, pps_by_id
+
+
+def _slice_frame_num(data, codec, sps_by_id, pps_by_id):
+    """(frame_num, max_frame_num) of a slice, or None when it cannot be read."""
+    if codec == "hevc" or not (len(data) > 1 and data[1] & 0x80):
+        return None
+    return _h264_slice_frame_num(data, sps_by_id, pps_by_id)
+
+
+def _calibrate_frame_num(
+    src, nal_entries, first_idr, codec, slice_types, idr_types, sps_by_id, pps_by_id
+):
+    """Whether frame_num continuity holds for this stream.
+
+    Each picture's frame_num is one more than the last reference
+    picture's (IDR: 0). Checked only if the stream's first pictures
+    follow that rule, in case a camera's headers read differently than
+    expected.
+    """
+    if not sps_by_id:
+        return False
+    prev_ref, follows, total = None, 0, 0
+    for nal_offset, nal_len in nal_entries[first_idr:]:
+        src.seek(nal_offset)
+        data = src.read(min(nal_len, 32))
+        if not data or _nal_type(data[0], codec) not in slice_types | idr_types:
+            continue
+        fn = _slice_frame_num(data, codec, sps_by_id, pps_by_id)
+        if fn is None:
+            continue
+        if _nal_type(data[0], codec) in idr_types:
+            prev_ref = fn[0]
+            continue
+        if prev_ref is not None:
+            total += 1
+            follows += fn[0] == (prev_ref + 1) % fn[1]
+        if data[0] & 0x60:
+            prev_ref = fn[0]
+        if total >= 200:
+            break
+    return total >= 10 and follows >= total * 0.95
+
+
+def _nal_body_damaged(data, nal_len):
+    """Whether a NAL body holds forbidden bytes or a long zero run.
+
+    The spec forbids 00 00 00/01/02 inside a NAL (trailing zero padding
+    aside), and zeroed blocks show up as 16-byte zero runs. Both appear
+    when a NAL's data was overwritten or, in carved files, when a frame
+    runs into another file's data. Trailing zeros are padding
+    (constant-bitrate cameras pad every frame), not damage, so both
+    checks ignore them.
+    """
+    body = data.rstrip(b"\x00")
+    return (
+        b"\x00\x00\x01" in body
+        or b"\x00\x00\x02" in body
+        or b"\x00\x00\x00" in body
+        or (nal_len > 64 and b"\x00" * 16 in body)
+    )
+
+
 def _write_annex_b_stream(
     filepath,
     nal_entries,
@@ -813,7 +960,6 @@ def _write_annex_b_stream(
     nal_entries index of each written picture is appended alongside, so
     audio spans recorded by the scanner can be placed against pictures.
     """
-    START_CODE = b"\x00\x00\x00\x01"
     count = 0
     if vps_list is None:
         vps_list = []
@@ -827,82 +973,24 @@ def _write_annex_b_stream(
         slice_types = {1, 2, 3, 4}
         vcl_limit, aud_type = 6, 9
 
-    def _get_nal_type(b):
-        if codec == "hevc":
-            return (b >> 1) & 0x3F
-        return b & 0x1F
-
-    def _write_params(out):
-        for vps in vps_list:
-            out.write(START_CODE)
-            out.write(vps)
-        for sps in sps_list:
-            out.write(START_CODE)
-            out.write(sps)
-        for pps in pps_list:
-            out.write(START_CODE)
-            out.write(pps)
-
-    # Find first IDR keyframe — skip orphaned P/B-frames before it
-    first_idr = 0
-    with open(filepath, "rb") as f:
-        for i, (offset, _length) in enumerate(nal_entries):
-            f.seek(offset)
-            b = f.read(1)
-            if b and _get_nal_type(b[0]) in idr_types:
-                first_idr = i
-                break
+    first_idr = _find_first_idr(filepath, nal_entries, idr_types, codec)
 
     with open(output_path, "wb") as out, open(filepath, "rb") as src:
-        _write_params(out)
+        _write_params(out, vps_list, sps_list, pps_list)
 
         need_keyframe = False
         prev_end = None
         # Parameter sets by id, for reading frame_num and picture order from
         # slice headers
-        sps_by_id, pps_by_id = {}, {}
-        if codec != "hevc":
-            for sps in sps_list:
-                info = _parse_h264_sps_order(sps)
-                if info:
-                    sps_by_id[info["sps_id"]] = info
-            for pps in pps_list:
-                ids = _parse_h264_pps_ids(pps)
-                if ids:
-                    pps_by_id[ids[0]] = ids[1]
+        sps_by_id, pps_by_id = _param_maps(sps_list, pps_list, codec)
 
         # frame_num continuity: each picture's frame_num is one more than the
         # last reference picture's (IDR: 0). Checked only if the stream's
         # first pictures follow that rule, in case a camera's headers read
         # differently than expected.
-        def picture_frame_num(data):
-            if codec == "hevc" or not (len(data) > 1 and data[1] & 0x80):
-                return None
-            return _h264_slice_frame_num(data, sps_by_id, pps_by_id)
-
-        check_frame_num = False
-        picture_fn = None  # frame_num of the picture being written
-        if sps_by_id:
-            prev_ref, follows, total = None, 0, 0
-            for nal_offset, nal_len in nal_entries[first_idr:]:
-                src.seek(nal_offset)
-                data = src.read(min(nal_len, 32))
-                if not data or _get_nal_type(data[0]) not in slice_types | idr_types:
-                    continue
-                fn = picture_frame_num(data)
-                if fn is None:
-                    continue
-                if _get_nal_type(data[0]) in idr_types:
-                    prev_ref = fn[0]
-                    continue
-                if prev_ref is not None:
-                    total += 1
-                    follows += fn[0] == (prev_ref + 1) % fn[1]
-                if data[0] & 0x60:
-                    prev_ref = fn[0]
-                if total >= 200:
-                    break
-            check_frame_num = total >= 10 and follows >= total * 0.95
+        check_frame_num = _calibrate_frame_num(
+            src, nal_entries, first_idr, codec, slice_types, idr_types, sps_by_id, pps_by_id
+        )
         prev_ref = None
 
         # AUD/SEI wait here until their frame is written, so a skipped or
@@ -913,7 +1001,7 @@ def _write_annex_b_stream(
             data = src.read(nal_len)
             if not data:
                 continue
-            nal_type = _get_nal_type(data[0])
+            nal_type = _nal_type(data[0], codec)
 
             # A jump of over 1 MB means the scanner resynced past non-video
             # data (in carved files, another file's data); the frames after it
@@ -928,13 +1016,7 @@ def _write_annex_b_stream(
             # or, in carved files, when a frame runs into another file's data.
             # Trailing zeros are padding (constant-bitrate cameras pad every
             # frame), not damage, so both checks ignore them
-            body = data.rstrip(b"\x00")
-            if (
-                b"\x00\x00\x01" in body
-                or b"\x00\x00\x02" in body
-                or b"\x00\x00\x00" in body
-                or (nal_len > 64 and b"\x00" * 16 in body)
-            ):
+            if _nal_body_damaged(data, nal_len):
                 if nal_type < vcl_limit:
                     need_keyframe = True
                     pending = []
@@ -954,7 +1036,7 @@ def _write_annex_b_stream(
                 first_in_pic = len(data) > 1 and bool(data[1] & 0x80)
 
             if check_frame_num and first_in_pic:
-                fn = picture_frame_num(data)
+                fn = _slice_frame_num(data, codec, sps_by_id, pps_by_id)
                 picture_fn = fn[0] if fn else None
                 if fn is not None:
                     if nal_type in idr_types:
@@ -990,18 +1072,18 @@ def _write_annex_b_stream(
             # the decoder conceals the rest.
             for t, nal in pending:
                 if t == aud_type:
-                    out.write(START_CODE)
+                    out.write(_ANNEX_B_START_CODE)
                     out.write(nal)
             if nal_type in idr_types and first_in_pic:
-                _write_params(out)
+                _write_params(out, vps_list, sps_list, pps_list)
             for t, nal in pending:
                 if t != aud_type:
-                    out.write(START_CODE)
+                    out.write(_ANNEX_B_START_CODE)
                     out.write(nal)
                     count += 1
             pending = []
 
-            out.write(START_CODE)
+            out.write(_ANNEX_B_START_CODE)
             out.write(data)
             count += 1
 
