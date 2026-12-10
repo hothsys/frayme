@@ -522,25 +522,30 @@ def _infer_h264_params(filepath, nal_entries, hints=()):
         hyp = variants[0]
         # Base quantizer and 8x8 transform: CABAC seeds its state from the
         # slice quantizer, so only the right pair decodes a keyframe. Any
-        # plausible frame size works for this; the first rows decode.
-        w0, h0 = sizes[0]
-        grid = [
-            (key, transform, qp)
-            for key in keyframes
-            for transform in (1, 0)
-            for qp in (qps if hyp["entropy"] else hint_qps[:1])
-        ]
-        scores = _trial_map(
-            lambda c: _keyframe_mbs_decoded(
-                filepath, c[0], dict(hyp, width=w0, height=h0, transform_8x8=c[1], init_qp=c[2])
-            ),
-            grid,
-            stop=lambda r: r[0] == r[1],
-        )
+        # plausible frame size works for this; the first rows decode. A
+        # much-too-tall size can yield no clean rows at all on newer ffmpeg,
+        # so fall through the size list until one decodes.
         found, found_frac, found_key = None, 0.0, None
-        for (key, transform, qp), score in zip(grid, scores):
-            if score and score[0] / score[1] > found_frac:
-                found, found_frac, found_key = (transform, qp), score[0] / score[1], key
+        for w0, h0 in sizes:
+            grid = [
+                (key, transform, qp)
+                for key in keyframes
+                for transform in (1, 0)
+                for qp in (qps if hyp["entropy"] else hint_qps[:1])
+            ]
+            scores = _trial_map(
+                lambda c: _keyframe_mbs_decoded(
+                    filepath, c[0], dict(hyp, width=w0, height=h0, transform_8x8=c[1], init_qp=c[2])
+                ),
+                grid,
+                stop=lambda r: r[0] == r[1],
+            )
+            found, found_frac, found_key = None, 0.0, None
+            for (key, transform, qp), score in zip(grid, scores):
+                if score and score[0] / score[1] > found_frac:
+                    found, found_frac, found_key = (transform, qp), score[0] / score[1], key
+            if found:
+                break
         if not found:
             continue
         complete = _trial_map(
