@@ -310,7 +310,6 @@ class CarvedFiles(RecoveryTestCase):
         result = self.recover(self.foreign_fragment())
         self.assertPlaysCleanly(result["output"], min_frames=55)
 
-    @unittest.expectedFailure
     def test_other_recording_mid_file_without_donor(self):
         # Known limitation: inference assumes one recording per file, and
         # the foreign frames confuse it
