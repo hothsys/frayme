@@ -23,6 +23,12 @@ function watchMount(path) {
       el.className = "mount-status mounted";
       el.innerHTML = '<span class="dot"></span>Directory available — ready to scan';
       el.style.display = "flex";
+      // Stop watching once mounted: an open stream holds a server thread
+      // for the whole session. Picking another folder reopens it. A drive
+      // ejected mid-session is not shown until then, which is fine for a
+      // waiting-for-drive banner.
+      mountSource.close();
+      mountSource = null;
       setTimeout(() => {
         if (el.className.includes("mounted")) el.style.display = "none";
       }, 5000);
@@ -34,7 +40,7 @@ function watchMount(path) {
   };
 
   mountSource.onerror = () => {
-    mountSource.close();
+    if (mountSource) mountSource.close();
     mountSource = null;
     el.style.display = "none";
   };

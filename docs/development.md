@@ -38,7 +38,7 @@ It needs FFmpeg built with libx264 (Homebrew's is); HEVC tests also use libx265 
 | `test_detect.py` | Status for each kind of damage, and which files get a Recover button |
 | `test_recovery.py` | Every recovery engine: missing moov (with and without a donor, B-frames), zeroed headers, carved files, AVI, HEVC, rotation, output folder checks |
 | `test_queue_and_scan.py` | The scan generator and the recovery queue (jobs, cancel, rotation, failures) |
-| `test_server.py` | The HTTP server: static files, JSON endpoints, the scan event stream |
+| `test_server.py` | The HTTP server: static files, JSON endpoints, the scan and mount-status event streams |
 | `test_engine.py` | The decode check and the NAL scanner |
 | `test_batch.py` | The command line (batch recovery, output layout, donors, scan-only) and a check that its recoverable rule matches `canRecover` in `js/rows.js` |
 
