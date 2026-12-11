@@ -19,4 +19,5 @@ jobs:
     # The shared workflow can't have more permissions than its caller grants.
     permissions:
       pull-requests: write
-    secrets: inherit
+    secrets:
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
