@@ -1,7 +1,6 @@
-"""The HTTP layer: static files, JSON endpoints, and the scan event stream.
+"""The HTTP layer: static files, JSON endpoints, and the event streams.
 
-Starts the real server on a free port. The mount-status stream never ends by
-design, so it isn't requested here.
+Starts the real server on a free port.
 """
 
 import http.client
@@ -15,6 +14,7 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 
 from backend import jobs
+from backend import server as server_module
 from backend.server import MAX_JSON_BODY, MAX_LOAD_SCAN_BODY, FrameHandler
 from tests.fixtures import CLIPS, PROJECT_DIR, FrayTestCase, drop_moov, needs_ffmpeg, needs_x264
 
@@ -162,6 +162,41 @@ class Endpoints(ServerTestCase):
         self.assertEqual(code, 200, data)
         self.assertIn("Video fills", data["notes"][0]["text"])
         self.assertEqual(self.post("/api/file-details", {"filepath": "/nope.mp4"})[0], 404)
+
+
+class MountStatus(ServerTestCase):
+    """frayme#72: the mount-status stream writes a heartbeat, so a client
+    that goes away ends the handler thread instead of leaking it."""
+
+    def test_handler_thread_ends_after_client_closes(self):
+        before = set(threading.enumerate())
+        old_heartbeat = server_module.MOUNT_HEARTBEAT_SECONDS
+        server_module.MOUNT_HEARTBEAT_SECONDS = 0.1
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.server_address[1], timeout=20)
+        try:
+            path = "/api/mount-status?path=" + urllib.request.quote(self.work)
+            conn.request("GET", path)
+            resp = conn.getresponse()
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.headers["Content-Type"], "text/event-stream")
+            # Read up to the first event, then leave like a closed tab does.
+            while True:
+                line = resp.readline()
+                self.assertTrue(line, "stream ended before the first event")
+                if line.startswith(b"data: "):
+                    self.assertTrue(json.loads(line[6:])["exists"])
+                    break
+            handlers = [t for t in threading.enumerate() if t not in before]
+            self.assertEqual(len(handlers), 1, handlers)
+            resp.close()
+            conn.close()
+            handlers[0].join(timeout=20)
+            self.assertFalse(
+                handlers[0].is_alive(), "handler thread leaked after the client closed"
+            )
+        finally:
+            conn.close()
+            server_module.MOUNT_HEARTBEAT_SECONDS = old_heartbeat
 
 
 class HostOrigin(ServerTestCase):

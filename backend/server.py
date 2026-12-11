@@ -30,6 +30,12 @@ from .tools import _ffmpeg_path, _ffprobe_path, has_ffmpeg, has_ffprobe
 MAX_JSON_BODY = 1_048_576
 MAX_LOAD_SCAN_BODY = 64 * 1024 * 1024
 
+# The mount-status stream polls the folder every fifth of this interval
+# (3 seconds) and writes a heartbeat comment once per interval (15 seconds),
+# so a client that has gone away surfaces as a failed write and the handler
+# thread exits instead of polling forever. Tests patch it down.
+MOUNT_HEARTBEAT_SECONDS = 15
+
 # ─── HTTP handler ─────────────────────────────────────────────────────────────
 
 
@@ -315,10 +321,12 @@ class FrameHandler(SimpleHTTPRequestHandler):
         self.end_headers()
 
         last_exists = None
+        loops = 0
         try:
             while True:
                 try:
-                    exists = os.path.isdir(path) and next(os.scandir(path), None) is not None
+                    with os.scandir(path) as entries:
+                        exists = next(entries, None) is not None
                 except OSError:
                     exists = False
                 if exists != last_exists:
@@ -326,8 +334,16 @@ class FrameHandler(SimpleHTTPRequestHandler):
                     event = json.dumps({"exists": exists, "path": path})
                     self.wfile.write(f"data: {event}\n\n".encode())
                     self.wfile.flush()
-                time.sleep(3)
-        except (ConnectionResetError, BrokenPipeError):
+                loops += 1
+                if loops % 5 == 0:
+                    # Heartbeat comment: ignored by EventSource, but the
+                    # write fails once the client is gone, ending the thread.
+                    self.wfile.write(b": ping\n\n")
+                    self.wfile.flush()
+                time.sleep(MOUNT_HEARTBEAT_SECONDS / 5)
+        except OSError:
+            # ConnectionResetError and BrokenPipeError, plus the plain
+            # OSError a half-closed socket raises on some platforms.
             pass
 
     def _handle_status(self):
