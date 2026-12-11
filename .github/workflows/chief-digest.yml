@@ -8,4 +8,6 @@ on:
 jobs:
   digest:
     uses: hothsys/.github/.github/workflows/reusable-chief-digest.yml@v2
-    secrets: inherit
+    secrets:
+      APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
+      CHIEF_OPENROUTER_KEY: ${{ secrets.CHIEF_OPENROUTER_KEY }}
