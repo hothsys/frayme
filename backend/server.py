@@ -325,8 +325,7 @@ class FrameHandler(SimpleHTTPRequestHandler):
         try:
             while True:
                 try:
-                    with os.scandir(path) as entries:
-                        exists = next(entries, None) is not None
+                    exists = os.path.isdir(path) and next(os.scandir(path), None) is not None
                 except OSError:
                     exists = False
                 if exists != last_exists:
