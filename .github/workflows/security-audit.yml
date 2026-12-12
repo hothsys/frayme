@@ -10,6 +10,7 @@ on:
     branches: [main]
     paths:
       - requirements.txt
+      - osv-scanner.toml
 jobs:
   audit:
     uses: hothsys/.github/.github/workflows/reusable-security-audit.yml@v2
