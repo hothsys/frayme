@@ -1,0 +1,13 @@
+name: PR dependency audit
+on:
+  pull_request:
+    paths:
+      - requirements.txt
+      - osv-scanner.toml
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    uses: hothsys/.github/.github/workflows/reusable-pr-security-audit.yml@v2
