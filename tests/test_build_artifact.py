@@ -35,7 +35,10 @@ def artifact_paths():
 
 class BuildArtifact(unittest.TestCase):
     def test_artifact_includes_executable_server_sh(self):
-        self.assertIn("server.sh", artifact_paths())
+        paths = artifact_paths()
+        # A reformatted workflow must fail loudly, not pass on an empty list.
+        self.assertTrue(paths, "parsed artifact-path list is empty")
+        self.assertIn("server.sh", paths)
         mode = os.stat(os.path.join(PROJECT_DIR, "server.sh")).st_mode
         self.assertTrue(mode & stat.S_IXUSR, "server.sh is not executable")
 
