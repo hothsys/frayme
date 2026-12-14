@@ -25,6 +25,7 @@ jobs:
         app.conf
         requirements.txt
         frayme.sh
+        server.sh
         Frayme.app
         Frayme.command
         launcher
