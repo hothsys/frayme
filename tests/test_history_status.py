@@ -208,12 +208,18 @@ class HistoryStatusTest(unittest.TestCase):
         self.assertTrue(results["dropdown"][2].endswith("· partial"))
         self.assertTrue(results["dropdown"][3].endswith("· status unknown"))
 
-
     def test_disconnect_saves_interrupted_and_save_snapshots_first(self):
         out = subprocess.run(
-            ["node", "-e", SAVE_HARNESS,
-             str(ROOT / "js" / "history.js"), str(ROOT / "js" / "scan.js")],
-            capture_output=True, text=True, check=True,
+            [
+                "node",
+                "-e",
+                SAVE_HARNESS,
+                str(ROOT / "js" / "history.js"),
+                str(ROOT / "js" / "scan.js"),
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
         )
         results = json.loads(out.stdout)
         saved = results["disconnect"]["saved"]
@@ -221,8 +227,7 @@ class HistoryStatusTest(unittest.TestCase):
         self.assertEqual(saved["dir"], "/videos")
         self.assertEqual(saved["scanned"], 3)
         self.assertEqual(saved["total"], 10)
-        self.assertEqual(
-            saved["folderData"]["/videos"]["issues"][0]["filename"], "a.mov")
+        self.assertEqual(saved["folderData"]["/videos"]["issues"][0]["filename"], "a.mov")
         self.assertIn("interrupted after 3 of 10", results["disconnect"]["notice"])
         self.assertIn("Completion is unknown", results["disconnect"]["notice"])
 
@@ -232,8 +237,7 @@ class HistoryStatusTest(unittest.TestCase):
         self.assertEqual(deferred["scanned"], 3)
         self.assertEqual(deferred["total"], 10)
         self.assertEqual(list(deferred["folderData"]), ["/first"])
-        self.assertEqual(
-            deferred["folderData"]["/first"]["issues"][0]["filename"], "a.mov")
+        self.assertEqual(deferred["folderData"]["/first"]["issues"][0]["filename"], "a.mov")
 
 
 if __name__ == "__main__":
