@@ -185,7 +185,9 @@ function scanDone(scanned, issues, wasCancelled) {
   if (issues > 0) {
     document.getElementById("export-bar").style.display = "flex";
     document.getElementById("results-section").style.display = "block";
-    saveScan();
+    let totalText = document.getElementById("p-total").textContent;
+    let total = totalText === "?" ? null : parseInt(totalText, 10) || null;
+    saveScan(wasCancelled ? "cancelled" : "completed", total);
   } else {
     document.getElementById("empty-results").style.display = "block";
     document.getElementById("empty-results").textContent = wasCancelled

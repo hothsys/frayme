@@ -24,7 +24,7 @@ function idbReq(req) {
   });
 }
 
-async function saveScan() {
+async function saveScan(status, total) {
   try {
     const db = await openDB();
     const ts = Date.now();
@@ -34,7 +34,9 @@ async function saveScan() {
       parseInt(document.getElementById("s-scanned").textContent.replace(/,/g, ""), 10) || 0;
 
     const tx1 = db.transaction(DB_STORE, "readwrite");
-    await idbReq(tx1.objectStore(DB_STORE).put({ ts, dir, folderData, scanned }, ts));
+    const record = { ts, dir, folderData, scanned, status: status || "completed" };
+    if (total != null) record.total = total;
+    await idbReq(tx1.objectStore(DB_STORE).put(record, ts));
 
     // Prune oldest beyond MAX_SCANS
     const tx2 = db.transaction(DB_STORE, "readwrite");
@@ -137,7 +139,9 @@ function populateScanDropdown(scans, selectTs) {
       opt.value = scan.ts;
       const parts = (scan.dir || "").split("/").filter(Boolean);
       const short = parts.length > 2 ? `…/${parts.slice(-2).join("/")}` : scan.dir || "";
-      opt.textContent = when(scan.ts) + (short ? ` · ${short}` : "");
+      const marker =
+        scan.status === "cancelled" ? " · partial" : scan.status ? "" : " · status unknown";
+      opt.textContent = when(scan.ts) + (short ? ` · ${short}` : "") + marker;
       opt.title = scan.dir || "";
       sel.appendChild(opt);
     });
@@ -153,6 +157,19 @@ function restoreScan(saved) {
   for (const [dir, fd] of Object.entries(folderData)) {
     upsertFolderGroup(dir);
     for (const ev of fd.issues) appendIssueRow(dir, ev);
+  }
+
+  const notice = document.getElementById("scan-notice");
+  if (saved.status === "cancelled") {
+    notice.style.display = "block";
+    notice.textContent =
+      saved.total != null
+        ? `Scan cancelled after ${saved.scanned || 0} of ${saved.total} files. Results are partial.`
+        : `Scan cancelled after ${saved.scanned || 0} files checked. Results are partial.`;
+  } else if (!saved.status) {
+    notice.style.display = "block";
+    notice.textContent =
+      "This saved scan has no completion status, so it may be partial.";
   }
 
   const total = Object.values(folderData).reduce((s, f) => s + f.total, 0);
