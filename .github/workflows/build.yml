@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   build:
-    uses: hothsys/.github/.github/workflows/reusable-build-python-web.yml@v2
+    uses: hothsys/.github/.github/workflows/reusable-build-python-web.yml@v3
     with:
       artifact-name: frayme-web
       artifact-path: |

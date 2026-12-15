@@ -9,7 +9,7 @@ concurrency:
 
 jobs:
   triage:
-    uses: hothsys/.github/.github/workflows/reusable-chief-triage.yml@v2
+    uses: hothsys/.github/.github/workflows/reusable-chief-triage.yml@v3
     secrets:
       APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
       CHIEF_OPENROUTER_KEY: ${{ secrets.CHIEF_OPENROUTER_KEY }}
