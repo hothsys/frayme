@@ -168,8 +168,7 @@ function restoreScan(saved) {
         : `Scan cancelled after ${saved.scanned || 0} files checked. Results are partial.`;
   } else if (!saved.status) {
     notice.style.display = "block";
-    notice.textContent =
-      "This saved scan has no completion status, so it may be partial.";
+    notice.textContent = "This saved scan has no completion status, so it may be partial.";
   }
 
   const total = Object.values(folderData).reduce((s, f) => s + f.total, 0);
