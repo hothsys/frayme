@@ -25,17 +25,23 @@ function idbReq(req) {
 }
 
 async function saveScan(status, total) {
+  // Snapshot the whole record before any await: another scan or restore
+  // during the IndexedDB open must not pair this status and total with
+  // that scan's directory, counts, or rows. Only an explicit completion
+  // asserts "completed"; an unspecified status stays unknown.
+  const ts = Date.now();
+  const record = {
+    ts,
+    dir: document.getElementById("dir-input").value.trim(),
+    folderData: JSON.parse(JSON.stringify(folderData)),
+    scanned:
+      parseInt(String(document.getElementById("s-scanned").textContent).replace(/,/g, ""), 10) || 0,
+    status: status || "interrupted",
+  };
+  if (total != null) record.total = total;
   try {
     const db = await openDB();
-    const ts = Date.now();
-    const dir = document.getElementById("dir-input").value.trim();
-
-    const scanned =
-      parseInt(document.getElementById("s-scanned").textContent.replace(/,/g, ""), 10) || 0;
-
     const tx1 = db.transaction(DB_STORE, "readwrite");
-    const record = { ts, dir, folderData, scanned, status: status || "completed" };
-    if (total != null) record.total = total;
     await idbReq(tx1.objectStore(DB_STORE).put(record, ts));
 
     // Prune oldest beyond MAX_SCANS
@@ -140,7 +146,11 @@ function populateScanDropdown(scans, selectTs) {
       const parts = (scan.dir || "").split("/").filter(Boolean);
       const short = parts.length > 2 ? `…/${parts.slice(-2).join("/")}` : scan.dir || "";
       const marker =
-        scan.status === "cancelled" ? " · partial" : scan.status ? "" : " · status unknown";
+        scan.status === "cancelled" || scan.status === "interrupted"
+          ? " · partial"
+          : scan.status === "completed"
+            ? ""
+            : " · status unknown";
       opt.textContent = when(scan.ts) + (short ? ` · ${short}` : "") + marker;
       opt.title = scan.dir || "";
       sel.appendChild(opt);
@@ -166,7 +176,13 @@ function restoreScan(saved) {
       saved.total != null
         ? `Scan cancelled after ${saved.scanned || 0} of ${saved.total} files. Results are partial.`
         : `Scan cancelled after ${saved.scanned || 0} files checked. Results are partial.`;
-  } else if (!saved.status) {
+  } else if (saved.status === "interrupted") {
+    notice.style.display = "block";
+    notice.textContent =
+      saved.total != null
+        ? `Scan interrupted after ${saved.scanned || 0} of ${saved.total} files. Completion is unknown, so results may be partial.`
+        : `Scan interrupted after ${saved.scanned || 0} files checked. Completion is unknown, so results may be partial.`;
+  } else if (saved.status !== "completed") {
     notice.style.display = "block";
     notice.textContent = "This saved scan has no completion status, so it may be partial.";
   }

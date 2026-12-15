@@ -49,9 +49,12 @@ function startScan() {
   eventSource.onerror = () => {
     eventSource.close();
     eventSource = null;
+    // A dropped connection is not a server completion event, so the
+    // outcome is unknown rather than completed.
     scanDone(
       parseInt(document.getElementById("p-scanned").textContent, 10) || 0,
       parseInt(document.getElementById("p-issues").textContent, 10) || 0,
+      "interrupted",
     );
   };
 }
@@ -101,14 +104,18 @@ function handleEvent(ev) {
         parseInt(document.getElementById("p-issues").textContent, 10) || 0;
       break;
     case "complete":
-      scanDone(ev.scanned, ev.issues);
+      scanDone(ev.scanned, ev.issues, "completed");
       break;
     case "cancelled":
-      scanDone(ev.scanned, ev.issues, true);
+      scanDone(ev.scanned, ev.issues, "cancelled");
       break;
     case "error":
       alert(ev.message);
-      scanDone(0, 0);
+      scanDone(
+        parseInt(document.getElementById("p-scanned").textContent, 10) || 0,
+        parseInt(document.getElementById("p-issues").textContent, 10) || 0,
+        "interrupted",
+      );
       break;
   }
 }
@@ -155,7 +162,10 @@ function upsertFolderGroup(dir) {
 
 // Rotation picked per file before recovering ('' or absent = Auto: a
 // matching donor's rotation). Degrees clockwise.
-function scanDone(scanned, issues, wasCancelled) {
+// Only an explicit server "complete" event asserts "completed"; any
+// other ending (cancelled, interrupted, or unspecified) stays partial.
+function scanDone(scanned, issues, status) {
+  status = status || "interrupted";
   if (eventSource) {
     eventSource.close();
     eventSource = null;
@@ -165,16 +175,24 @@ function scanDone(scanned, issues, wasCancelled) {
   setCountingPhase(false);
   document.getElementById("progress-section").style.display = "none";
 
-  if (wasCancelled) {
+  if (status !== "completed") {
     let total = document.getElementById("p-total").textContent;
     let notice = document.getElementById("scan-notice");
     notice.style.display = "block";
-    if (total === "?") {
+    if (total === "?" && issues === 0) {
       // Nothing was checked yet, so there are no results to summarize
-      notice.textContent = "Scan cancelled while finding video files.";
+      notice.textContent =
+        status === "cancelled"
+          ? "Scan cancelled while finding video files."
+          : "Scan interrupted while finding video files. Completion is unknown.";
       return;
     }
-    notice.textContent = `Scan cancelled after ${scanned} of ${total} files. Results are partial.`;
+    notice.textContent =
+      status === "cancelled"
+        ? `Scan cancelled after ${scanned} of ${total} files. Results are partial.`
+        : total === "?"
+          ? `Scan interrupted after ${scanned} files checked. Completion is unknown, so results may be partial.`
+          : `Scan interrupted after ${scanned} of ${total} files. Completion is unknown, so results may be partial.`;
   }
 
   updateSummary(issues, scanned);
@@ -187,12 +205,15 @@ function scanDone(scanned, issues, wasCancelled) {
     document.getElementById("results-section").style.display = "block";
     let totalText = document.getElementById("p-total").textContent;
     let total = totalText === "?" ? null : parseInt(totalText, 10) || null;
-    saveScan(wasCancelled ? "cancelled" : "completed", total);
+    saveScan(status, total);
   } else {
     document.getElementById("empty-results").style.display = "block";
-    document.getElementById("empty-results").textContent = wasCancelled
-      ? `No issues found in the ${scanned} files checked before cancelling.`
-      : `All ${scanned} video files are intact.`;
+    document.getElementById("empty-results").textContent =
+      status === "cancelled"
+        ? `No issues found in the ${scanned} files checked before cancelling.`
+        : status === "completed"
+          ? `All ${scanned} video files are intact.`
+          : `No issues found in the ${scanned} files checked before the scan was interrupted. Completion is unknown.`;
   }
 }
 
@@ -247,7 +268,7 @@ function cancelScan() {
       scanDone(
         parseInt(document.getElementById("p-scanned").textContent, 10) || 0,
         parseInt(document.getElementById("p-issues").textContent, 10) || 0,
-        true,
+        "cancelled",
       );
     }
   }, 5000);
