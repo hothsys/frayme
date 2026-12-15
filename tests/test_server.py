@@ -12,6 +12,7 @@ import unittest
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
+from unittest import mock
 
 from backend import jobs
 from backend import server as server_module
@@ -162,6 +163,50 @@ class Endpoints(ServerTestCase):
         self.assertEqual(code, 200, data)
         self.assertIn("Video fills", data["notes"][0]["text"])
         self.assertEqual(self.post("/api/file-details", {"filepath": "/nope.mp4"})[0], 404)
+
+
+class GetErrorGuard(ServerTestCase):
+    """frayme#96: an unexpected error in a GET handler gets the same fixed
+    500 JSON as do_POST, unless a streaming response has already started."""
+
+    def raw_get(self, path):
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.server_address[1], timeout=20)
+        try:
+            conn.request("GET", path)
+            resp = conn.getresponse()
+            return resp.status, resp.headers, resp.read()
+        finally:
+            conn.close()
+
+    def test_browse_listing_failure_is_500_json(self):
+        # A folder that disappears between the isdir check and the listing
+        # raises an OSError _handle_browse does not catch.
+        path = "/api/browse?path=" + urllib.request.quote(self.work)
+        with mock.patch.object(
+            server_module.os, "listdir", side_effect=OSError("injected listing failure")
+        ), self.assertLogs("frayme.http", level="ERROR") as logs:
+            status, headers, body = self.raw_get(path)
+        self.assertEqual(status, 500)
+        self.assertEqual(headers["Content-Type"], "application/json")
+        self.assertEqual(json.loads(body), {"error": "internal error"})
+        self.assertNotIn(b"injected listing failure", body)
+        self.assertTrue(any("/api/browse" in line for line in logs.output), logs.output)
+
+    def test_streaming_failure_after_headers_sends_no_second_response(self):
+        # The scan stream sends its headers before iterating, so a failure
+        # there can only be logged and closed, never answered with a 500.
+        path = "/api/scan?dir=" + urllib.request.quote(self.work)
+        with mock.patch.object(
+            server_module,
+            "scan_directory_gen",
+            side_effect=OSError("injected scan failure"),
+        ), self.assertLogs("frayme.http", level="ERROR") as logs:
+            status, headers, body = self.raw_get(path)
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Content-Type"], "text/event-stream")
+        self.assertNotIn(b"internal error", body)
+        self.assertNotIn(b"500", body)
+        self.assertTrue(any("/api/scan" in line for line in logs.output), logs.output)
 
 
 class MountStatus(ServerTestCase):
