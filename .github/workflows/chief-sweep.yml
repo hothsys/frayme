@@ -4,6 +4,9 @@ name: admiral-worlock-sweep
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   sweep:
     uses: hothsys/.github/.github/workflows/reusable-chief-sweep.yml@v3

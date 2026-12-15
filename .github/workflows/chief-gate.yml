@@ -15,6 +15,9 @@ concurrency:
   group: gate-${{ github.event.pull_request.number || 'all' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
 
+permissions:
+  contents: read
+
 jobs:
   gate:
     uses: hothsys/.github/.github/workflows/reusable-chief-gate.yml@v3
