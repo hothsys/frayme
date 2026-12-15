@@ -11,4 +11,4 @@ permissions:
 
 jobs:
   rerun:
-    uses: hothsys/.github/.github/workflows/reusable-ci-rerun.yml@v2
+    uses: hothsys/.github/.github/workflows/reusable-ci-rerun.yml@v3

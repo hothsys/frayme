@@ -6,6 +6,6 @@ on:
   workflow_dispatch:
 jobs:
   lint:
-    uses: hothsys/.github/.github/workflows/reusable-lint.yml@v2
+    uses: hothsys/.github/.github/workflows/reusable-lint.yml@v3
     permissions:
       contents: read

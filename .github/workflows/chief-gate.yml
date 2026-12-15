@@ -17,6 +17,6 @@ concurrency:
 
 jobs:
   gate:
-    uses: hothsys/.github/.github/workflows/reusable-chief-gate.yml@v2
+    uses: hothsys/.github/.github/workflows/reusable-chief-gate.yml@v3
     secrets:
       APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
