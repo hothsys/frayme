@@ -47,6 +47,9 @@ class FrameHandler(SimpleHTTPRequestHandler):
         # Make browsers revalidate static assets so CSS/JS edits show up on reload
         if not self._route_path().startswith("/api/"):
             self.send_header("Cache-Control", "no-cache")
+        # From here the status line is on the wire, so do_GET's error guard
+        # must not write a second response (see below).
+        self._headers_sent = True
         super().end_headers()
 
     def _allowed_hosts(self):
@@ -137,8 +140,12 @@ class FrameHandler(SimpleHTTPRequestHandler):
     # ── GET routes ──
 
     def do_GET(self):
-        path = self._route_path()
+        # Per request, not per connection: a kept-alive connection reuses
+        # this handler, and a previous response must not suppress the 500.
+        self._headers_sent = False
+        path = ""
         try:
+            path = self._route_path()
             if not self._check_host():
                 return self._reject_forbidden()
             if path == "/api/scan":
@@ -157,6 +164,22 @@ class FrameHandler(SimpleHTTPRequestHandler):
                 super().do_GET()
         except (ConnectionResetError, BrokenPipeError):
             pass
+        except Exception:
+            # Same guard as do_POST: a raised handler still gets a response
+            # instead of dropping the connection. The client gets a fixed
+            # message; details go to the log only, so internals never leak.
+            # A streaming handler (scan, mount-status) that already sent its
+            # headers cannot be answered again, so it is logged and closed.
+            logging.getLogger("frayme.http").exception("unhandled error in do_GET %s", path)
+            if self._headers_sent:
+                self.close_connection = True
+            else:
+                # Discard any status line buffered by a handler that raised
+                # between send_response and end_headers, so the 500 is the
+                # only response on the wire.
+                self._headers_buffer = []
+                with contextlib.suppress(Exception):
+                    self._send_json({"error": "internal error"}, 500)
 
     # ── POST routes ──
 
