@@ -5,6 +5,9 @@ name: admiral-worlock-digest
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   digest:
     uses: hothsys/.github/.github/workflows/reusable-chief-digest.yml@v3
