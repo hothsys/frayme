@@ -75,6 +75,7 @@ async function loadScan(ts) {
 }
 
 async function clearAllScans() {
+  resetScanExport();
   try {
     const db = await openDB();
     await idbReq(db.transaction(DB_STORE, "readwrite").objectStore(DB_STORE).clear());
@@ -90,8 +91,12 @@ async function clearAllScans() {
 async function loadSelectedScan(sel) {
   const ts = parseInt(sel.value, 10);
   if (!ts) return;
+  const selection = beginSavedScanExport();
   const saved = await loadScan(ts);
+  if (selection !== savedScanExport) return;
   if (!saved) {
+    document.getElementById("export-status").textContent =
+      "Could not load this saved scan for export.";
     alert("Could not load this scan. It may have been cleared. Try rescanning.");
     return;
   }
@@ -103,13 +108,9 @@ async function loadSelectedScan(sel) {
   restoreScan(saved);
   watchMount(saved.dir);
 
-  // Export runs on the server, so hand it the loaded results
-  const results = [].concat(...Object.values(folderData).map((fd) => fd.issues));
-  fetch("/api/load-scan", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ results: results }),
-  }).catch((err) => console.error("Loading scan on the server failed:", err));
+  // The server accepts an immutable snapshot, not the shared current scan.
+  const results = [].concat(...Object.values(saved.folderData).map((fd) => fd.issues));
+  await acceptSavedScanExport(selection, results);
 }
 
 function populateScanDropdown(scans, selectTs) {

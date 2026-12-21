@@ -467,7 +467,15 @@ main {
   display: none;
   justify-content: flex-end;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-bottom: 20px;
+}
+#export-status:not(:empty) {
+  flex-basis: 100%;
+  text-align: right;
+  color: var(--text2);
+  font-size: 0.875rem;
 }
 
 /* ── Results ── */

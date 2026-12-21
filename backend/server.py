@@ -9,8 +9,11 @@ import os
 import subprocess
 import sys
 import time
+from collections import OrderedDict
 from http.server import SimpleHTTPRequestHandler
+from threading import Lock
 from urllib.parse import parse_qs, urlparse
+from uuid import uuid4
 
 from .config import DEFAULT_OUTPUT_DIR, VIDEO_EXTS
 from .detect import check_video
@@ -29,6 +32,10 @@ from .tools import _ffmpeg_path, _ffprobe_path, has_ffmpeg, has_ffprobe
 # damaged files from one scan.
 MAX_JSON_BODY = 1_048_576
 MAX_LOAD_SCAN_BODY = 64 * 1024 * 1024
+# Store the CSV itself, not mutable scan results. Bound retention for repeated
+# selections and concurrent clients; a missing ID never falls back to another scan.
+_export_snapshots = OrderedDict()
+_export_lock = Lock()
 
 # The mount-status stream polls the folder every fifth of this interval
 # (3 seconds) and writes a heartbeat comment once per interval (15 seconds),
@@ -266,7 +273,24 @@ class FrameHandler(SimpleHTTPRequestHandler):
         self._send_json({"ok": True})
 
     def _handle_export(self):
-        results = scan_state.get("results", [])
+        params = parse_qs(urlparse(self.path).query, keep_blank_values=True)
+        if "scan" in params:
+            scan_id = params["scan"][0]
+            with _export_lock:
+                body = _export_snapshots.get(scan_id)
+            if body is None:
+                return self._send_json({"error": "Reopen this scan before exporting."}, 404)
+        else:
+            body = self._scan_csv(scan_state.get("results", []))
+        self.send_response(200)
+        self.send_header("Content-Type", "text/csv")
+        self.send_header("Content-Disposition", "attachment; filename=video_scan_results.csv")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    @staticmethod
+    def _scan_csv(results):
         output = io.StringIO()
         writer = csv.writer(output)
         writer.writerow(
@@ -298,13 +322,7 @@ class FrameHandler(SimpleHTTPRequestHandler):
                 ]
             )
 
-        body = output.getvalue().encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "text/csv")
-        self.send_header("Content-Disposition", "attachment; filename=video_scan_results.csv")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        return output.getvalue().encode()
 
     def _handle_browse(self):
         params = self._query_params()
@@ -410,7 +428,8 @@ class FrameHandler(SimpleHTTPRequestHandler):
         self._send_json({"ok": True})
 
     def _handle_load_scan(self):
-        # A previous scan picked in the browser becomes the results Export uses
+        # Give each restored scan a separate export snapshot. Keep the
+        # active results update for the existing recovery and details tools.
         if scan_state.get("running"):
             return self._send_json({"error": "A scan is running"}, 409)
         data = self._read_json_body(MAX_LOAD_SCAN_BODY)
@@ -419,8 +438,18 @@ class FrameHandler(SimpleHTTPRequestHandler):
         results = data.get("results")
         if not isinstance(results, list):
             return self._send_json({"error": "No results provided"}, 400)
+        csv_body = self._scan_csv(results)
+        if len(csv_body) > MAX_LOAD_SCAN_BODY:
+            return self._send_json({"error": "This scan is too large to export."}, 413)
+        scan_id = uuid4().hex
+        with _export_lock:
+            retained = sum(map(len, _export_snapshots.values()))
+            while len(_export_snapshots) >= 4 or retained + len(csv_body) > MAX_LOAD_SCAN_BODY:
+                _, removed = _export_snapshots.popitem(last=False)
+                retained -= len(removed)
+            _export_snapshots[scan_id] = csv_body
         scan_state["results"] = results
-        self._send_json({"ok": True, "count": len(results)})
+        self._send_json({"ok": True, "count": len(results), "scan_id": scan_id})
 
     def _handle_file_details(self):
         # The slow part of a damaged file's description (a scan of all its
