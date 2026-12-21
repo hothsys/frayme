@@ -74,9 +74,76 @@ class RecoveryReplacement(unittest.TestCase):
             recovery, "recover_no_moov", side_effect=self.finished_engine
         ), patch.object(recovery, "_check_decodes_cleanly", side_effect=verify):
             result = self.recover()
-        self.assertEqual(result["output"], str(self.previous))
+        self.assertEqual(result["output"], str(self.previous.resolve()))
         self.assertEqual(self.previous.read_bytes(), b"new candidate output")
         self.assertEqual(list(self.out.iterdir()), [self.previous])
+
+    def test_default_destination_is_created_and_used(self):
+        destination = self.out.parent / "default-downloads"
+        with patch.object(recovery, "DEFAULT_OUTPUT_DIR", str(destination)), patch.object(
+            recovery, "recover_no_moov", side_effect=self.finished_engine
+        ):
+            result = recovery._execute_recovery(str(self.source))
+        final_file = destination.resolve() / self.previous.name
+        self.assertEqual(result["output"], str(final_file))
+        self.assertEqual(final_file.read_bytes(), b"new candidate output")
+        self.assertEqual(list(destination.iterdir()), [final_file])
+
+    def test_job_uses_original_directory_when_a_folder_shortcut_changes(self):
+        other = self.out.parent / "new-output"
+        other.mkdir()
+        alias = self.out.parent / "chosen-output"
+        try:
+            alias.symlink_to(self.out, target_is_directory=True)
+        except OSError as error:
+            self.skipTest(f"Directory symlinks are unavailable: {error}")
+
+        def finish_and_update_shortcut(candidate):
+            self.assertEqual(Path(candidate).parent.parent, self.out.resolve())
+            alias.unlink()
+            alias.symlink_to(other, target_is_directory=True)
+            return True, "all frames decode"
+
+        with patch.object(
+            recovery, "recover_no_moov", side_effect=self.finished_engine
+        ), patch.object(recovery, "_check_decodes_cleanly", side_effect=finish_and_update_shortcut):
+            result = recovery._execute_recovery(str(self.source), output_dir=str(alias))
+
+        self.assertEqual(result["output"], str(self.previous.resolve()))
+        self.assertEqual(self.previous.read_bytes(), b"new candidate output")
+        self.assertEqual(list(self.out.iterdir()), [self.previous])
+        self.assertEqual(list(other.iterdir()), [])
+
+    def test_path_fallback_checks_the_selected_directory_and_saves_a_replacement(self):
+        with patch.object(recovery.os, "supports_dir_fd", set()), patch.object(
+            recovery, "recover_no_moov", side_effect=self.finished_engine
+        ), patch.object(recovery, "_check_decodes_cleanly", return_value=(True, "verified")):
+            result = self.recover()
+        self.assertEqual(result["output"], str(self.previous.resolve()))
+        self.assertEqual(self.previous.read_bytes(), b"new candidate output")
+
+    def test_unavailable_original_destination_is_reported_without_a_replacement(self):
+        # A storage interruption is reported before the final write. No real target is moved.
+        can_use_destination = True
+        same_directory = recovery._same_directory
+
+        def verify(_candidate):
+            nonlocal can_use_destination
+            can_use_destination = False
+            return True, "verified"
+
+        def same(path, earlier):
+            if Path(path) == self.out.resolve() and not can_use_destination:
+                return False
+            return same_directory(path, earlier)
+
+        with patch.object(
+            recovery, "recover_no_moov", side_effect=self.finished_engine
+        ), patch.object(recovery, "_check_decodes_cleanly", side_effect=verify), patch.object(
+            recovery, "_same_directory", side_effect=same
+        ), self.assertRaisesRegex(ValueError, "Recovery destination changed or is unavailable"):
+            self.recover()
+        self.keep_previous()
 
     def test_without_verifier_a_replacement_does_not_overwrite(self):
         engine = patch.object(recovery, "recover_no_moov", side_effect=self.finished_engine)

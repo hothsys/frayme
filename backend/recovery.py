@@ -3,6 +3,7 @@
 import contextlib
 import json
 import os
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -1412,6 +1413,63 @@ def recover_avi(filepath, output_dir=None):
     return out_path, "avi_salvage"
 
 
+_DESTINATION_UNAVAILABLE = (
+    "Recovery destination changed or is unavailable; could not save the result"
+)
+
+
+def _same_directory(path, earlier):
+    try:
+        return os.path.samestat(os.stat(path), earlier)
+    except OSError:
+        return False
+
+
+@contextlib.contextmanager
+def _recovery_workspace(requested_dir):
+    """Pin the operator's selected directory and stage on the same filesystem."""
+    os.makedirs(requested_dir, exist_ok=True)
+    directory = os.path.realpath(requested_dir)
+    identity = os.stat(directory)
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    with contextlib.ExitStack() as stack:
+        directory_fd = None
+        if os.open in os.supports_dir_fd and os.rename in os.supports_dir_fd:
+            directory_fd = os.open(directory, flags)
+            stack.callback(os.close, directory_fd)
+            if not os.path.samestat(os.fstat(directory_fd), identity):
+                raise ValueError(_DESTINATION_UNAVAILABLE)
+        staged_dir = tempfile.mkdtemp(dir=directory, prefix=".frayme-recovery-")
+        staged_identity = os.stat(staged_dir)
+        try:
+            if not _same_directory(directory, identity):
+                raise ValueError(_DESTINATION_UNAVAILABLE)
+            yield directory, identity, directory_fd, staged_dir, staged_identity
+        finally:
+            # If the volume went away, do not clean a different directory with the same name.
+            if _same_directory(staged_dir, staged_identity):
+                shutil.rmtree(staged_dir)
+
+
+def _commit_recovery(out_path, final_path, directory, identity, directory_fd, staged_identity):
+    staged_dir = os.path.dirname(out_path)
+    if not _same_directory(directory, identity) or not _same_directory(staged_dir, staged_identity):
+        raise ValueError(_DESTINATION_UNAVAILABLE)
+    if directory_fd is None:
+        # Platforms without directory descriptors can check identity but cannot pin the rename.
+        os.replace(out_path, final_path)
+        return
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    stage_fd = os.open(os.path.basename(staged_dir), flags, dir_fd=directory_fd)
+    try:
+        if not os.path.samestat(os.fstat(stage_fd), staged_identity):
+            raise ValueError(_DESTINATION_UNAVAILABLE)
+        filename = os.path.basename(out_path)
+        os.replace(filename, filename, src_dir_fd=stage_fd, dst_dir_fd=directory_fd)
+    finally:
+        os.close(stage_fd)
+
+
 def _execute_recovery(filepath, donor_override="", output_dir="", rotation=None):
     """Run recovery on a single file. Returns result dict on success.
 
@@ -1446,8 +1504,8 @@ def _execute_recovery(filepath, donor_override="", output_dir="", rotation=None)
 
     # Engines can discard failed candidates freely inside this private staging
     # folder. Commit to the destination only after recovery and rotation finish.
-    os.makedirs(output_dir, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=output_dir, prefix=".frayme-recovery-") as staged_dir:
+    with _recovery_workspace(output_dir) as workspace:
+        directory, identity, directory_fd, staged_dir, staged_identity = workspace
         # A donor is optional: a zeroed file may keep its moov at the end, carry
         # its own SPS/PPS, or have them inferred. The engines explain failures.
         info = {}
@@ -1470,7 +1528,7 @@ def _execute_recovery(filepath, donor_override="", output_dir="", rotation=None)
         out_size = os.path.getsize(out_path)
         if out_size == 0:
             raise ValueError("Recovery produced an empty file")
-        final_path = os.path.join(output_dir, os.path.basename(out_path))
+        final_path = os.path.join(directory, os.path.basename(out_path))
         probed = _probe_output(out_path)
         duration = probed.get("duration")
 
@@ -1524,7 +1582,7 @@ def _execute_recovery(filepath, donor_override="", output_dir="", rotation=None)
                 raise ValueError(
                     f"Recovered file did not pass verification ({msg}); the earlier file was kept"
                 )
-        os.replace(out_path, final_path)
+        _commit_recovery(out_path, final_path, directory, identity, directory_fd, staged_identity)
         return resp
 
 

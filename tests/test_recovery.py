@@ -79,7 +79,7 @@ class RecoveryTestCase(FrayTestCase):
         self.assertEqual(
             sorted(os.listdir(self.src_dir)), listing, "recovery wrote into the source folder"
         )
-        self.assertEqual(os.path.dirname(result["output"]), self.out_dir)
+        self.assertTrue(os.path.samefile(os.path.dirname(result["output"]), self.out_dir))
         self.assertEqual(
             sorted(os.listdir(self.out_dir)),
             [result["filename"]],
