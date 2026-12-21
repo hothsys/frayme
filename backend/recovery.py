@@ -1444,62 +1444,88 @@ def _execute_recovery(filepath, donor_override="", output_dir="", rotation=None)
     all_zero = all(b == 0 for b in head[:8])
     is_avi = head[:4] == b"RIFF" and head[8:12] == b"AVI "
 
-    # A donor is optional: a zeroed file may keep its moov at the end, carry
-    # its own SPS/PPS, or have them inferred. The engines explain failures.
-    info = {}
-    if is_avi:
-        out_path, method = recover_avi(filepath, output_dir)
-        donor_auto = ""
-        info.update(fps_source="original", rotation_source="original")
-    elif all_zero:
-        out_path, method = recover_leading_zeros(filepath, donor_path, output_dir, info=info)
-    else:
-        out_path, method = recover_no_moov(filepath, donor_path, output_dir, info=info)
+    # Engines can discard failed candidates freely inside this private staging
+    # folder. Commit to the destination only after recovery and rotation finish.
+    os.makedirs(output_dir, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output_dir, prefix=".frayme-recovery-") as staged_dir:
+        # A donor is optional: a zeroed file may keep its moov at the end, carry
+        # its own SPS/PPS, or have them inferred. The engines explain failures.
+        info = {}
+        if is_avi:
+            out_path, method = recover_avi(filepath, staged_dir)
+            donor_auto = ""
+            info.update(fps_source="original", rotation_source="original")
+        elif all_zero:
+            out_path, method = recover_leading_zeros(filepath, donor_path, staged_dir, info=info)
+        else:
+            out_path, method = recover_no_moov(filepath, donor_path, staged_dir, info=info)
 
-    if rotation is not None:
-        _apply_rotation(out_path, rotation)
+        if (
+            Path(out_path).resolve().parent != Path(staged_dir).resolve()
+            or Path(out_path).is_symlink()
+        ):
+            raise ValueError("Recovery output did not stay in its staging folder")
+        if rotation is not None:
+            _apply_rotation(out_path, rotation)
+        out_size = os.path.getsize(out_path)
+        if out_size == 0:
+            raise ValueError("Recovery produced an empty file")
+        final_path = os.path.join(output_dir, os.path.basename(out_path))
+        probed = _probe_output(out_path)
+        duration = probed.get("duration")
 
-    out_size = os.path.getsize(out_path)
+        original_size = 0
+        for r in scan_state.get("results", []):
+            if r.get("filepath") == filepath:
+                details = r.get("details", {})
+                original_size = (
+                    details.get("mdat_size", 0)
+                    or details.get("surviving_bytes", 0)
+                    or details.get("file_size", 0)
+                )
+                break
+        recovery_pct = None
+        if original_size > 0:
+            recovery_pct = round(out_size / original_size * 100, 1)
 
-    probed = _probe_output(out_path)
-    duration = probed.get("duration")
-
-    original_size = 0
-    for r in scan_state.get("results", []):
-        if r.get("filepath") == filepath:
-            details = r.get("details", {})
-            original_size = (
-                details.get("mdat_size", 0)
-                or details.get("surviving_bytes", 0)
-                or details.get("file_size", 0)
-            )
-            break
-    recovery_pct = None
-    if original_size > 0:
-        recovery_pct = round(out_size / original_size * 100, 1)
-
-    resp = {
-        "ok": True,
-        "output": out_path,
-        "filename": os.path.basename(out_path),
-        "size": out_size,
-        "method": method,
-        "duration": duration,
-        "recovery_pct": recovery_pct,
-        "original_size": original_size,
-        "video_only": not probed.get("has_audio"),
-        "rotation": _read_rotation(out_path),
-        "codec": probed.get("codec"),
-        "resolution": probed.get("resolution"),
-        "fps": probed.get("fps"),
-        "frames": probed.get("frames"),
-    }
-    # A file decoded with its own or inferred SPS/PPS didn't use the donor
-    if donor_auto and "embedded" not in method and "inferred" not in method:
-        resp["donor_used"] = donor_auto
-    with contextlib.suppress(Exception):  # the row just shows less
-        resp.update(describe_recovery(info, resp, rotation))
-    return resp
+        resp = {
+            "ok": True,
+            "output": final_path,
+            "filename": os.path.basename(out_path),
+            "size": out_size,
+            "method": method,
+            "duration": duration,
+            "recovery_pct": recovery_pct,
+            "original_size": original_size,
+            "video_only": not probed.get("has_audio"),
+            "rotation": _read_rotation(out_path),
+            "codec": probed.get("codec"),
+            "resolution": probed.get("resolution"),
+            "fps": probed.get("fps"),
+            "frames": probed.get("frames"),
+        }
+        # A file decoded with its own or inferred SPS/PPS didn't use the donor
+        if donor_auto and "embedded" not in method and "inferred" not in method:
+            resp["donor_used"] = donor_auto
+        with contextlib.suppress(Exception):  # the row just shows less
+            resp.update(describe_recovery(info, resp, rotation))
+        if os.path.lexists(final_path):
+            if not has_ffmpeg():
+                raise ValueError(
+                    "Could not verify the replacement; the earlier recovered file was kept"
+                )
+            try:
+                ok, msg = _check_decodes_cleanly(out_path)
+            except (OSError, subprocess.TimeoutExpired) as error:
+                raise ValueError(
+                    "Could not verify the replacement; the earlier recovered file was kept"
+                ) from error
+            if not ok:
+                raise ValueError(
+                    f"Recovered file did not pass verification ({msg}); the earlier file was kept"
+                )
+        os.replace(out_path, final_path)
+        return resp
 
 
 def _probe_output(path):
