@@ -9,6 +9,7 @@ function startScan() {
     return;
   }
 
+  resetScanExport();
   Object.keys(folderData).forEach((k) => {
     delete folderData[k];
   });
@@ -347,8 +348,66 @@ function applyFilter() {
 
 // ── Export ──
 
-function exportData(fmt) {
-  window.location.href = `/api/export?format=${fmt}`;
+// Each saved-scan selection gets its own token. Only its reply can enable export.
+let savedScanExport = null;
+
+function setScanExportStatus(message, disabled) {
+  document.getElementById("export-csv").disabled = disabled;
+  document.getElementById("export-status").textContent = message;
+}
+
+function resetScanExport() {
+  savedScanExport = null;
+  setScanExportStatus("", false);
+}
+
+function beginSavedScanExport() {
+  savedScanExport = { id: null };
+  setScanExportStatus("Preparing CSV for this scan…", true);
+  return savedScanExport;
+}
+
+async function acceptSavedScanExport(selection, results) {
+  try {
+    const response = await fetch("/api/load-scan", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ results }),
+    });
+    if (!response.ok) throw new Error("Scan was not accepted");
+    const { scan_id: id } = await response.json();
+    if (typeof id !== "string" || !id) throw new Error("Missing scan ID");
+    if (selection !== savedScanExport) return;
+    selection.id = id;
+    setScanExportStatus("", false);
+  } catch {
+    if (selection !== savedScanExport) return;
+    setScanExportStatus("Could not prepare CSV for this scan. Reopen the scan to try again.", true);
+  }
+}
+
+async function exportData(fmt) {
+  const selection = savedScanExport;
+  if (!selection) {
+    window.location.href = `/api/export?format=${fmt}`;
+    return;
+  }
+  if (!selection.id) return;
+  try {
+    const response = await fetch(`/api/export?format=csv&scan=${encodeURIComponent(selection.id)}`);
+    if (!response.ok) throw new Error("Scan snapshot is no longer available");
+    const file = await response.blob();
+    if (selection !== savedScanExport) return;
+    const url = URL.createObjectURL(file);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "video_scan_results.csv";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch {
+    if (selection !== savedScanExport) return;
+    setScanExportStatus("Could not export this scan. Reopen the scan to try again.", true);
+  }
 }
 
 // Scripts load at the end of the page, so the picker exists already
