@@ -1,5 +1,7 @@
 # Getting started
 
+macOS is the only supported platform. Windows and Linux can be tried from source using the steps below, but end-user operation on those platforms is not verified.
+
 ## Requirements
 
 - **Python 3.7+** ([download](https://www.python.org/downloads/))
@@ -27,7 +29,7 @@ Double-click **Frayme.app** in the project folder. Frayme starts in the backgrou
 
 Prefer a visible log? Double-click **Frayme.command** instead; it runs Frayme in a Terminal window, and pressing Return there stops it. You can also use the `frayme.sh` commands below.
 
-### Linux
+### Linux (unverified source launch)
 
 From the project folder:
 
@@ -41,7 +43,7 @@ From the project folder:
 
 Add a port number to `start` or `restart` (e.g. `./frayme.sh start 8080`) to use a different port. Alternatively, edit `app.conf` (`PORT=5901`) so Frayme.app and `frayme.sh` share the same setting.
 
-### Windows
+### Windows (unverified source launch)
 
 From the project folder in Command Prompt or PowerShell:
 
