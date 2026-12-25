@@ -6,8 +6,6 @@ Frayme follows the shared convention in
 ## Where the log lives
 
 - macOS: `~/Library/Logs/Frayme/app.log` (visible in Console.app)
-- Other Unix: `$XDG_STATE_HOME/Frayme/app.log`, or
-  `~/.local/state/Frayme/app.log` when `XDG_STATE_HOME` is unset
 
 The file rotates as it is written, at 5 MB, keeping 3 backups
 (`app.log.1` to `app.log.3`, 20 MB at most).
