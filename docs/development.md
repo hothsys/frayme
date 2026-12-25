@@ -12,7 +12,7 @@ frayme/
   favicon.*, apple-touch-icon.png   # Browser icons, generated from logo.svg
   js/               # Frontend JavaScript: core, browse, rows, scan, history, recovery, mount, main
   css/styles.css    # Stylesheet
-  frayme.sh         # Start/stop/status script (macOS, Linux)
+  frayme.sh         # Start/stop/status script (macOS)
   Frayme.app        # macOS double-click launcher (no Terminal window)
   Frayme.command    # macOS double-click launcher (Terminal window)
   launcher/         # Frayme.app source and icon generator

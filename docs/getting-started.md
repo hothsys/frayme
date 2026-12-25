@@ -1,17 +1,13 @@
 # Getting started
 
-macOS is the only supported platform. Windows and Linux can be tried from source using the steps below, but end-user operation on those platforms is not verified.
+macOS is the only supported platform.
 
 ## Requirements
 
 - **Python 3.7+** ([download](https://www.python.org/downloads/))
 - **FFmpeg**: required for recovery and decode verification
 
-| OS | Install FFmpeg |
-|----|----------------|
-| macOS | `brew install ffmpeg` |
-| Linux (Debian/Ubuntu) | `sudo apt install ffmpeg` |
-| Windows | `winget install ffmpeg`, plus Python from [python.org](https://www.python.org/downloads/) if you don't have it |
+Install FFmpeg with [Homebrew](https://brew.sh): `brew install ffmpeg`
 
 **New Mac without Homebrew:** open Terminal and paste the install command from [brew.sh](https://brew.sh). When it finishes, run the commands it lists under "Next steps", then `brew install ffmpeg`, and restart Frayme.
 
@@ -31,7 +27,7 @@ Double-click **Frayme.app** in the project folder. Frayme starts in the backgrou
 
 Prefer a visible log? Double-click **Frayme.command** instead; it runs Frayme in a Terminal window, and pressing Return there stops it. You can also use the `frayme.sh` commands below.
 
-### Linux (unverified source launch)
+### Terminal commands
 
 From the project folder:
 
@@ -44,14 +40,3 @@ From the project folder:
 ```
 
 Add a port number to `start` or `restart` (e.g. `./frayme.sh start 8080`) to use a different port. Alternatively, edit `app.conf` (`PORT=5901`) so Frayme.app and `frayme.sh` share the same setting.
-
-### Windows (unverified source launch)
-
-From the project folder in Command Prompt or PowerShell:
-
-```sh
-python app.py             # start (use "py app.py" if "python" isn't found)
-python app.py 8080        # start on a different port
-```
-
-Leave the window open while you use Frayme, and press **Ctrl+C** in it to stop. (Under WSL, use the Linux instructions.)
