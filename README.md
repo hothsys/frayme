@@ -23,6 +23,16 @@ To start, double-click **Frayme.app** in the folder that opens. Double-click it 
 
 FFmpeg setup, changing the port and the rest are in [Getting started](docs/getting-started.md).
 
+### If macOS blocks the app
+
+A downloaded ZIP or AirDrop copy is quarantined (a `git clone` is not). If macOS says it "could not verify Frayme is free of malware", or the app says it can't find its project folder, open Terminal, type `cd ` (with a space), drag the project folder into the window, press Return, then run:
+
+```sh
+xattr -dr com.apple.quarantine .
+```
+
+Open the app again. **Open Anyway** in System Settings is not enough on its own: the app then runs from a temporary copy and can't find its files.
+
 ## Documentation
 
 Full documentation lives in the [`docs/`](docs/) folder:
