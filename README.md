@@ -8,13 +8,18 @@
 
 ## Quick Start
 
-macOS is the only supported platform. Windows and Linux can be tried from source using the steps below, but end-user operation on those platforms is not verified.
+macOS only. Install with git, which avoids the macOS block on downloaded ZIP files. In Terminal:
 
-Requires Python 3.7+ ([download](https://www.python.org/downloads/)) and FFmpeg (`brew install ffmpeg` on macOS). Frayme runs as a local web server at `http://localhost:5901` and opens your browser when it starts. No pip install or other dependencies are needed.
+```sh
+git clone https://github.com/hothsys/frayme.git
+open frayme
+```
 
-- **macOS:** double-click **Frayme.app** in the project folder. Double-click it again to stop it or reopen the browser.
-- **Linux:** from the project folder, run `./server.sh start` (stop with `./server.sh stop`).
-- **Windows:** from the project folder, run `python app.py` (use `py app.py` if `python` isn't found). Press **Ctrl+C** to stop.
+On a new Mac, the first command may ask to install the Command Line Developer Tools. Click **Install**, wait for it to finish, then run the commands again.
+
+Requires Python 3.7+ ([download](https://www.python.org/downloads/)) and FFmpeg (on macOS: install [Homebrew](https://brew.sh) if you do not have it, then `brew install ffmpeg`). Frayme runs as a local web server at `http://localhost:5901` and opens your browser when it starts. No pip install or other dependencies are needed.
+
+Then double-click **Frayme.app** in the folder that opens. Double-click it again to stop it or reopen the browser.
 
 FFmpeg install commands for each OS, changing the port and the rest are in [Getting started](docs/getting-started.md).
 
@@ -24,7 +29,7 @@ Full documentation lives in the [`docs/`](docs/) folder:
 
 | Page | What it covers |
 | --- | --- |
-| [Getting started](docs/getting-started.md) | Requirements, FFmpeg install, starting and stopping on macOS, Linux and Windows |
+| [Getting started](docs/getting-started.md) | Requirements, FFmpeg install, starting and stopping |
 | [Features](docs/features.md) | Feature overview |
 | [Usage](docs/usage.md) | Scanning, statuses, recovering, the Recovery Queue, CSV export |
 | [Command line](docs/command-line.md) | Recovering a whole folder without the browser |
