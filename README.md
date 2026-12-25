@@ -19,9 +19,9 @@ On a new Mac, the first command may ask to install the Command Line Developer To
 
 Requires Python 3.7+ ([download](https://www.python.org/downloads/)) and FFmpeg (on macOS: install [Homebrew](https://brew.sh) if you do not have it, then `brew install ffmpeg`). Frayme runs as a local web server at `http://localhost:5901` and opens your browser when it starts. No pip install or other dependencies are needed.
 
-Then double-click **Frayme.app** in the folder that opens. Double-click it again to stop it or reopen the browser.
+To start, double-click **Frayme.app** in the folder that opens. Double-click it again to stop it or reopen the browser.
 
-FFmpeg install commands for each OS, changing the port and the rest are in [Getting started](docs/getting-started.md).
+FFmpeg setup, changing the port and the rest are in [Getting started](docs/getting-started.md).
 
 ## Documentation
 
