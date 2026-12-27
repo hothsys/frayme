@@ -13,3 +13,4 @@ jobs:
     secrets:
       APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
       CHIEF_OPENROUTER_KEY: ${{ secrets.CHIEF_OPENROUTER_KEY }}
+      CHIEF_STATE_KEY: ${{ secrets.CHIEF_STATE_KEY }}
