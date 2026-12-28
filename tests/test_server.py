@@ -7,6 +7,9 @@ import http.client
 import json
 import os
 import re
+import subprocess
+import sys
+import tempfile
 import threading
 import unittest
 import urllib.error
@@ -280,6 +283,24 @@ class HostOrigin(ServerTestCase):
         )
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body), {"ok": True})
+
+    def test_get_from_another_site_rejected(self):
+        for site, expected in (("cross-site", 403), ("same-site", 403), ("same-origin", 200)):
+            status, _ = self.raw("/api/status", headers={"Sec-Fetch-Site": site})
+            self.assertEqual(status, expected, site)
+
+    def test_opening_an_app_bundle_selects_it_instead(self):
+        with tempfile.TemporaryDirectory() as folder:
+            app = os.path.join(folder, "Thing.app")
+            os.mkdir(app)
+            body = json.dumps({"filepath": app, "open": True}).encode()
+            darwin = mock.patch.object(sys, "platform", "darwin")
+            with darwin, mock.patch.object(subprocess, "Popen") as popen:
+                status, _ = self.raw(
+                    "/api/reveal", method="POST", body=body, headers={"Origin": self.base}
+                )
+            self.assertEqual(status, 200)
+            popen.assert_called_once_with(["open", "-R", app])
 
 
 if __name__ == "__main__":

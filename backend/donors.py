@@ -2,7 +2,6 @@
 
 import collections
 import os
-import re
 import subprocess
 import threading
 
@@ -51,11 +50,17 @@ def _collect_sps_candidates(fdir, primary_params, codec="h264"):
     return candidates
 
 
+def _name_prefix(base):
+    """The device/naming prefix: the name without its trailing number and
+    the one "_" or "-" before it."""
+    stem = base.rstrip("0123456789")
+    return stem[:-1] if stem != base and stem.endswith(("_", "-")) else stem
+
+
 def _find_matching_donor(filepath, candidates):
     """Pick the best donor from candidates by filename prefix matching."""
     base = os.path.splitext(os.path.basename(filepath))[0]
-    # Strip trailing digits/underscores to get the device/naming prefix
-    prefix = re.sub(r"[_\-]?\d+$", "", base)
+    prefix = _name_prefix(base)
 
     best = None
     best_len = -1
@@ -63,7 +68,7 @@ def _find_matching_donor(filepath, candidates):
         if os.path.normpath(c) == os.path.normpath(filepath):
             continue
         cbase = os.path.splitext(os.path.basename(c))[0]
-        cpfx = re.sub(r"[_\-]?\d+$", "", cbase)
+        cpfx = _name_prefix(cbase)
         if cpfx == prefix and len(cpfx) > best_len:
             best = c
             best_len = len(cpfx)
