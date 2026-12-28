@@ -1,6 +1,9 @@
 """A retry must not destroy the last usable recovered file."""
 
+import fcntl
+import os
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -210,6 +213,33 @@ class RecoveryReplacement(unittest.TestCase):
         result = self.recover_from(self.source, b"new output")
         self.assertEqual(result["filename"], "clip_recovered_2.mp4")
         self.assertEqual(self.previous.read_bytes(), b"something the user put here")
+
+    def test_another_process_saving_is_waited_for(self):
+        other = self.second_source()
+        lock = os.open(os.path.join(records.records_dir(), "save.lock"), os.O_RDWR | os.O_CREAT)
+        self.addCleanup(os.close, lock)
+        # What the app or the command line holds while it picks a name
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        results = []
+        worker = threading.Thread(
+            target=lambda: results.append(self.recover_from(other, b"second video"))
+        )
+        worker.start()
+        worker.join(0.5)
+        self.assertEqual(results, [])
+        taken = self.out / "clip_recovered_2.mp4"
+        taken.write_bytes(b"saved by the other process")
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        worker.join(10)
+        self.assertEqual(results[0]["filename"], "clip_recovered_3.mp4")
+        self.assertEqual(taken.read_bytes(), b"saved by the other process")
+
+    def test_without_a_file_lock_nothing_is_replaced(self):
+        with patch.object(records.fcntl, "flock", side_effect=OSError("unsupported")):
+            result = self.recover_from(self.source, b"retried")
+        self.assertRegex(result["filename"], r"^clip_recovered_[0-9a-f]{8}\.mp4$")
+        self.assertEqual(self.previous.read_bytes(), b"earlier usable output")
+        self.assertEqual(Path(result["output"]).read_bytes(), b"retried")
 
     def test_rotating_a_result_keeps_it_replaceable_by_its_source(self):
         job = {"status": "done", "result": {"output": str(self.previous)}}

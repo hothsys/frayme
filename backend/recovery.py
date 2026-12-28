@@ -1566,8 +1566,8 @@ def _execute_recovery(filepath, donor_override="", output_dir="", rotation=None)
             resp["donor_used"] = donor_auto
         with contextlib.suppress(Exception):  # the row just shows less
             resp.update(describe_recovery(info, resp, rotation))
-        with records.save_lock:
-            final_path = records.output_path(directory, os.path.basename(out_path), source)
+        with records.saving() as locked:
+            final_path = records.output_path(directory, os.path.basename(out_path), source, locked)
             if os.path.lexists(final_path):
                 if not has_ffmpeg():
                     raise ValueError(

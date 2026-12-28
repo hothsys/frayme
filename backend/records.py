@@ -9,16 +9,24 @@ the one that was recorded. Anything unknown is kept.
 import contextlib
 import hashlib
 import json
+import logging
 import os
 import platform
 import re
 import tempfile
 import threading
+import uuid
 
 from .log import APP_NAME
 
-# Held while an output name is chosen and the file is saved under it
-save_lock = threading.Lock()
+try:
+    import fcntl
+except ImportError:  # no flock on this platform
+    fcntl = None
+
+log = logging.getLogger(__name__)
+
+_thread_lock = threading.Lock()
 
 
 def records_dir():
@@ -30,6 +38,33 @@ def records_dir():
             state = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
             base = os.path.join(state, APP_NAME)
     return os.path.join(base, "recovered")
+
+
+@contextlib.contextmanager
+def saving():
+    """Hold while an output name is chosen and the file is saved and recorded.
+    The app and the command line share the records, so this locks a file too.
+
+    Yields False when that file cannot be locked. The caller must then use a
+    name nobody else can pick, and replace nothing."""
+    with _thread_lock:
+        fd = None
+        locked = False
+        try:
+            if fcntl is not None:
+                try:
+                    os.makedirs(records_dir(), exist_ok=True)
+                    fd = os.open(
+                        os.path.join(records_dir(), "save.lock"), os.O_RDWR | os.O_CREAT, 0o644
+                    )
+                    fcntl.flock(fd, fcntl.LOCK_EX)
+                    locked = True
+                except OSError as error:
+                    log.warning("Could not lock the recovery records: %s", error)
+            yield locked
+        finally:
+            if fd is not None:
+                os.close(fd)
 
 
 def source_id(path):
@@ -73,10 +108,13 @@ def remember(output, source):
         os.replace(tmp, _record_path(output))
 
 
-def output_path(directory, name, source):
+def output_path(directory, name, source, locked=True):
     """Where to save a result called `name`: over this source's own earlier
-    result if there is one, else the first of name, name_2, ... not taken."""
+    result if there is one, else the first of name, name_2, ... not taken.
+    Without the lock it is a one-off name, so nothing can be overwritten."""
     stem, ext = os.path.splitext(name)
+    if not locked:
+        return os.path.join(directory, f"{stem}_{uuid.uuid4().hex[:8]}{ext}")
     numbered = re.compile(re.escape(stem) + r"(_\d+)?" + re.escape(ext), re.IGNORECASE)
     for existing in sorted(os.listdir(directory)):
         path = os.path.join(directory, existing)

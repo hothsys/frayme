@@ -161,10 +161,11 @@ def rotate_output(output, rotation):
         return 404, {"error": "Recovered file not found"}
     try:
         # Rotating rewrites the file, so its record has to follow it
-        source = records.recorded_source(output)
-        _apply_rotation(output, rotation)
-        if source:
-            records.remember(output, source)
+        with records.saving():
+            source = records.recorded_source(output)
+            _apply_rotation(output, rotation)
+            if source:
+                records.remember(output, source)
     except Exception as e:
         return 500, {"error": str(e)}
     with _recover_lock:
