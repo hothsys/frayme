@@ -422,12 +422,14 @@ class FrameHandler(SimpleHTTPRequestHandler):
         if not filepath or not os.path.exists(filepath):
             return self._send_json({"error": "File not found"}, 404)
 
-        # open: show a folder's contents instead of selecting it in its parent
         # On a Mac, opening a .app folder would launch it: select it instead.
-        app_bundle = sys.platform == "darwin" and any(
-            part.lower().endswith(".app") for part in os.path.normpath(filepath).split(os.sep)
-        )
-        if data.get("open") and os.path.isdir(filepath) and not app_bundle:
+        if sys.platform == "darwin" and any(
+            part.lower().endswith(".app") for part in os.path.realpath(filepath).split(os.sep)
+        ):
+            data["open"] = False
+
+        # open: show a folder's contents instead of selecting it in its parent
+        if data.get("open") and os.path.isdir(filepath):
             opener = {"darwin": "open", "win32": "explorer"}.get(sys.platform, "xdg-open")
             try:
                 subprocess.Popen([opener, filepath])
