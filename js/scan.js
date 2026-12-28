@@ -2,7 +2,7 @@
 
 // ── Scan ──
 
-// Hidden and symlinked folders the current scan did not enter
+// Hidden, linked or unreadable folders the current scan did not check
 var skippedFolders = [];
 
 function skippedNotice(folders) {
@@ -10,7 +10,7 @@ function skippedNotice(folders) {
   const names = folders.slice(0, 3).join(", ");
   const more = folders.length > 3 ? ` and ${folders.length - 3} more` : "";
   const noun = folders.length === 1 ? "folder was" : "folders were";
-  return `${folders.length} hidden or linked ${noun} not checked: ${names}${more}.`;
+  return `${folders.length} hidden, linked or unreadable ${noun} not checked: ${names}${more}.`;
 }
 
 function startScan() {

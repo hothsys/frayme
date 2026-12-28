@@ -143,7 +143,7 @@ def run(input_dir, output_dir, donor_dir=None, scan_only=False, report=print):
         report(error)
         return 2, []
     if skipped_folders:
-        report(f"Not checked, {len(skipped_folders)} hidden or linked folder(s):")
+        report(f"Not checked, {len(skipped_folders)} hidden, linked or unreadable folder(s):")
         for name in skipped_folders:
             report(f"  {name}")
 
