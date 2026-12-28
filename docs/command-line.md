@@ -11,7 +11,7 @@ python3 frayme_cli.py --input ~/damaged --scan-only
 | Option | Meaning |
 |--------|---------|
 | `--input` | Folder to scan, including subfolders (required) |
-| `--output` | Folder for recovered videos (required unless `--scan-only`). Subfolders of the input are mirrored under it, so files with the same name in different folders do not collide. It is created if missing |
+| `--output` | Folder for recovered videos (required unless `--scan-only`). Subfolders of the input are mirrored under it, so files with the same name in different folders do not collide. It is created if missing. It cannot be the input folder, sit inside it or contain it |
 | `--donors` | Folder of healthy videos from the same camera, like **Choose Donor** in the app |
 | `--scan-only` | List what would be recovered and change nothing |
 
