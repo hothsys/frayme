@@ -60,8 +60,6 @@ class OutputLayout(unittest.TestCase):
         self.assertEqual(output_dir_for("/in/x/y/a.mp4", "/in", "/out"), "/out/x/y")
 
 
-@needs_ffmpeg
-@needs_x264
 class OverlappingFolders(unittest.TestCase):
     def setUp(self):
         workspace = tempfile.TemporaryDirectory()
@@ -99,6 +97,8 @@ class OverlappingFolders(unittest.TestCase):
         self.assertFalse(folders_overlap(self.input, self.input + "-recovered"))
 
 
+@needs_ffmpeg
+@needs_x264
 class BatchRecovery(FrayTestCase):
     def test_recovers_nested_files_with_the_same_name(self):
         os.makedirs(os.path.join(self.src_dir, "trip1"))
