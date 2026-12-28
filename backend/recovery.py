@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from . import records
 from .audio import _aac_bitrate, _build_audio_track, _check_audio
 from .config import DEFAULT_OUTPUT_DIR
 from .decode import _check_decodes_cleanly, _decode_stats
@@ -1497,6 +1498,7 @@ def _execute_recovery(filepath, donor_override="", output_dir="", rotation=None)
     if not output_dir:
         output_dir = DEFAULT_OUTPUT_DIR
 
+    source = records.source_id(filepath)
     with open(filepath, "rb") as f:
         head = f.read(12)
     all_zero = all(b == 0 for b in head[:8])
@@ -1528,7 +1530,6 @@ def _execute_recovery(filepath, donor_override="", output_dir="", rotation=None)
         out_size = os.path.getsize(out_path)
         if out_size == 0:
             raise ValueError("Recovery produced an empty file")
-        final_path = os.path.join(directory, os.path.basename(out_path))
         probed = _probe_output(out_path)
         duration = probed.get("duration")
 
@@ -1548,8 +1549,6 @@ def _execute_recovery(filepath, donor_override="", output_dir="", rotation=None)
 
         resp = {
             "ok": True,
-            "output": final_path,
-            "filename": os.path.basename(out_path),
             "size": out_size,
             "method": method,
             "duration": duration,
@@ -1567,22 +1566,32 @@ def _execute_recovery(filepath, donor_override="", output_dir="", rotation=None)
             resp["donor_used"] = donor_auto
         with contextlib.suppress(Exception):  # the row just shows less
             resp.update(describe_recovery(info, resp, rotation))
-        if os.path.lexists(final_path):
-            if not has_ffmpeg():
-                raise ValueError(
-                    "Could not verify the replacement; the earlier recovered file was kept"
-                )
-            try:
-                ok, msg = _check_decodes_cleanly(out_path)
-            except (OSError, subprocess.TimeoutExpired) as error:
-                raise ValueError(
-                    "Could not verify the replacement; the earlier recovered file was kept"
-                ) from error
-            if not ok:
-                raise ValueError(
-                    f"Recovered file did not pass verification ({msg}); the earlier file was kept"
-                )
-        _commit_recovery(out_path, final_path, directory, identity, directory_fd, staged_identity)
+        with records.save_lock:
+            final_path = records.output_path(directory, os.path.basename(out_path), source)
+            if os.path.lexists(final_path):
+                if not has_ffmpeg():
+                    raise ValueError(
+                        "Could not verify the replacement; the earlier recovered file was kept"
+                    )
+                try:
+                    ok, msg = _check_decodes_cleanly(out_path)
+                except (OSError, subprocess.TimeoutExpired) as error:
+                    raise ValueError(
+                        "Could not verify the replacement; the earlier recovered file was kept"
+                    ) from error
+                if not ok:
+                    raise ValueError(
+                        f"Recovered file did not pass verification ({msg}); the earlier file was kept"
+                    )
+            if os.path.basename(final_path) != os.path.basename(out_path):
+                renamed = os.path.join(staged_dir, os.path.basename(final_path))
+                os.rename(out_path, renamed)
+                out_path = renamed
+            _commit_recovery(
+                out_path, final_path, directory, identity, directory_fd, staged_identity
+            )
+            records.remember(final_path, source)
+        resp.update(output=final_path, filename=os.path.basename(final_path))
         return resp
 
 
