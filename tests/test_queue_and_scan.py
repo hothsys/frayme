@@ -59,6 +59,19 @@ class Scan(FrayTestCase):
         _, issues = self.run_scan()
         self.assertEqual([e["filename"] for e in issues], ["found.mp4"])
 
+    def test_reports_skipped_hidden_and_linked_folders(self):
+        for folder in (".hidden", "__MACOSX", "sub"):
+            os.makedirs(os.path.join(self.src_dir, folder))
+        outside = os.path.join(self.work, "outside")
+        os.makedirs(outside)
+        open(os.path.join(outside, "x.mp4"), "wb").close()
+        os.symlink(outside, os.path.join(self.src_dir, "sub", "link"))
+        events, issues = self.run_scan()
+        total = next(e for e in events if e["type"] == "total")
+        self.assertEqual(total["skipped"], [".hidden", os.path.join("sub", "link")])
+        self.assertEqual(total["total"], 0)
+        self.assertEqual(issues, [])
+
     def test_missing_folder(self):
         events = list(scan_directory_gen(os.path.join(self.work, "nope")))
         self.assertEqual(events[0]["type"], "error")

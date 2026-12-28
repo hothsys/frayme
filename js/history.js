@@ -37,6 +37,7 @@ async function saveScan(status, total) {
     scanned:
       parseInt(String(document.getElementById("s-scanned").textContent).replace(/,/g, ""), 10) || 0,
     status: status || "interrupted",
+    skipped: skippedFolders.slice(),
   };
   if (total != null) record.total = total;
   try {
@@ -186,6 +187,15 @@ function restoreScan(saved) {
   } else if (saved.status !== "completed") {
     notice.style.display = "block";
     notice.textContent = "This saved scan has no completion status, so it may be partial.";
+  }
+
+  const skipped = saved.skipped || [];
+  if (skipped.length) {
+    notice.textContent =
+      notice.style.display === "block"
+        ? `${notice.textContent} ${skippedNotice(skipped)}`
+        : skippedNotice(skipped);
+    notice.style.display = "block";
   }
 
   const total = Object.values(folderData).reduce((s, f) => s + f.total, 0);

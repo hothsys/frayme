@@ -2,6 +2,17 @@
 
 // ── Scan ──
 
+// Hidden, linked or unreadable folders the current scan did not check
+var skippedFolders = [];
+
+function skippedNotice(folders) {
+  if (!folders.length) return "";
+  const names = folders.slice(0, 3).join(", ");
+  const more = folders.length > 3 ? ` and ${folders.length - 3} more` : "";
+  const noun = folders.length === 1 ? "folder was" : "folders were";
+  return `${folders.length} hidden, linked or unreadable ${noun} not checked: ${names}${more}.`;
+}
+
 function startScan() {
   const dir = document.getElementById("dir-input").value.trim();
   if (!dir) {
@@ -10,6 +21,7 @@ function startScan() {
   }
 
   resetScanExport();
+  skippedFolders = [];
   Object.keys(folderData).forEach((k) => {
     delete folderData[k];
   });
@@ -79,6 +91,7 @@ function handleEvent(ev) {
       break;
     case "total":
       setCountingPhase(false);
+      skippedFolders = ev.skipped || [];
       document.getElementById("p-total").textContent = ev.total;
       document.getElementById("p-current").textContent = "Checking files…";
       break;
@@ -194,6 +207,11 @@ function scanDone(scanned, issues, status) {
         : total === "?"
           ? `Scan interrupted after ${scanned} files checked. Completion is unknown, so results may be partial.`
           : `Scan interrupted after ${scanned} of ${total} files. Completion is unknown, so results may be partial.`;
+    if (skippedFolders.length) notice.textContent += ` ${skippedNotice(skippedFolders)}`;
+  } else if (skippedFolders.length) {
+    let notice = document.getElementById("scan-notice");
+    notice.style.display = "block";
+    notice.textContent = skippedNotice(skippedFolders);
   }
 
   updateSummary(issues, scanned);
@@ -213,7 +231,9 @@ function scanDone(scanned, issues, status) {
       status === "cancelled"
         ? `No issues found in the ${scanned} files checked before cancelling.`
         : status === "completed"
-          ? `All ${scanned} video files are intact.`
+          ? skippedFolders.length
+            ? `All ${scanned} checked video files are intact.`
+            : `All ${scanned} video files are intact.`
           : `No issues found in the ${scanned} files checked before the scan was interrupted. Completion is unknown.`;
   }
 }
