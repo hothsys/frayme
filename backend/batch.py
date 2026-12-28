@@ -75,7 +75,7 @@ def add_donors(donors, folders):
             pool[:0] = [f for f in donors if f not in pool]
 
 
-def scan(input_dir):
+def scan(input_dir, skipped=None):
     """Scan input_dir like the app does. Returns (issue events, error message or None)."""
     scan_state["cancelled"] = False
     scan_state["results"] = []
@@ -86,6 +86,8 @@ def scan(input_dir):
         if event["type"] == "issue":
             issues.append(event)
             scan_state["results"].append(event)
+        elif event["type"] == "total" and skipped is not None:
+            skipped.extend(event["skipped"])
         elif event["type"] == "error":
             return [], event["message"]
     return sorted(issues, key=lambda e: e["filepath"]), None
@@ -135,10 +137,15 @@ def run(input_dir, output_dir, donor_dir=None, scan_only=False, report=print):
         )
         return 2, []
 
-    issues, error = scan(input_dir)
+    skipped_folders = []
+    issues, error = scan(input_dir, skipped_folders)
     if error:
         report(error)
         return 2, []
+    if skipped_folders:
+        report(f"Not checked, {len(skipped_folders)} hidden or linked folder(s):")
+        for name in skipped_folders:
+            report(f"  {name}")
 
     todo, skipped = [], []
     for e in issues:

@@ -48,12 +48,23 @@ def scan_directory_gen(root_dir, scan_id=None):
     # Walking a large drive can take a while; report progress so the UI
     # doesn't look stuck before the first file is checked
     all_files = []
+    # Hidden and symlinked folders the walk does not enter, relative to root_dir
+    skipped = []
     last_report = time.time()
     for dirs_walked, (dirpath, dirnames, filenames) in enumerate(os.walk(root_dir), 1):
         if cancelled():
             yield {"type": "cancelled", "scanned": 0, "issues": 0}
             return
-        dirnames[:] = [d for d in dirnames if not d.startswith(".") and d != "__MACOSX"]
+        entered = []
+        for d in dirnames:
+            if d == "__MACOSX":
+                continue  # only archive metadata, not worth reporting
+            path = os.path.join(dirpath, d)
+            if d.startswith(".") or os.path.islink(path):
+                skipped.append(os.path.relpath(path, root_dir))
+            else:
+                entered.append(d)
+        dirnames[:] = entered
         for fname in filenames:
             ext = os.path.splitext(fname)[1].lower()
             if ext in VIDEO_EXTS or ext in OTHER_VIDEO_EXTS:
@@ -68,7 +79,7 @@ def scan_directory_gen(root_dir, scan_id=None):
             }
 
     total = len(all_files)
-    yield {"type": "total", "total": total}
+    yield {"type": "total", "total": total, "skipped": sorted(skipped)}
 
     if total == 0:
         yield {"type": "complete", "scanned": 0, "issues": 0, "elapsed": 0}
