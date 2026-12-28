@@ -22,6 +22,11 @@ PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_DIR not in sys.path:
     sys.path.insert(0, PROJECT_DIR)
 
+# Records of recovered files go to a temporary folder, not the user's own
+if "FRAYME_STATE_DIR" not in os.environ:
+    os.environ["FRAYME_STATE_DIR"] = tempfile.mkdtemp(prefix="frayme-state-")
+    atexit.register(shutil.rmtree, os.environ["FRAYME_STATE_DIR"], True)
+
 FFMPEG = shutil.which("ffmpeg")
 FFPROBE = shutil.which("ffprobe")
 

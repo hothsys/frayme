@@ -5,6 +5,7 @@ import os
 import threading
 import time
 
+from . import records
 from .config import _ROTATIONS, RECOVERY_WORKERS, VIDEO_EXTS
 from .hints import _source_hints
 from .recovery import _apply_rotation, _check_output_dir, _execute_recovery, _read_rotation
@@ -159,7 +160,12 @@ def rotate_output(output, rotation):
     if not job or not os.path.isfile(output):
         return 404, {"error": "Recovered file not found"}
     try:
-        _apply_rotation(output, rotation)
+        # Rotating rewrites the file, so its record has to follow it
+        with records.saving():
+            source = records.recorded_source(output)
+            _apply_rotation(output, rotation)
+            if source:
+                records.remember(output, source)
     except Exception as e:
         return 500, {"error": str(e)}
     with _recover_lock:
