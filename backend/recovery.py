@@ -1584,8 +1584,14 @@ def _execute_recovery(filepath, donor_override="", output_dir="", rotation=None)
                         f"Recovered file did not pass verification ({msg}); the earlier file was kept"
                     )
             if os.path.basename(final_path) != os.path.basename(out_path):
-                renamed = os.path.join(staged_dir, os.path.basename(final_path))
-                os.rename(out_path, renamed)
+                # Both ends stay in the staging folder, as checked above; the
+                # guard is repeated on the paths used here.
+                prefix = os.path.realpath(staged_dir) + os.sep
+                current = os.path.realpath(out_path)
+                renamed = os.path.realpath(os.path.join(prefix, os.path.basename(final_path)))
+                if not current.startswith(prefix) or not renamed.startswith(prefix):
+                    raise ValueError("Recovery output did not stay in its staging folder")
+                os.rename(current, renamed)
                 out_path = renamed
             _commit_recovery(
                 out_path, final_path, directory, identity, directory_fd, staged_identity
