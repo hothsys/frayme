@@ -96,6 +96,21 @@ class FrameHandler(SimpleHTTPRequestHandler):
         )
         return False
 
+    def _check_fetch_site(self):
+        # Another site can send a GET here with a good Host (an image or an
+        # EventSource). Browsers label those requests, so refuse them; clients
+        # that send no label are not web pages.
+        site = self.headers.get("Sec-Fetch-Site")
+        if site in (None, "same-origin", "none"):
+            return True
+        logging.getLogger("frayme.http").warning(
+            "%s %s: rejected, %s request",
+            self.command,
+            self._route_path(),
+            site,
+        )
+        return False
+
     def _reject_forbidden(self):
         if self._route_path().startswith("/api/"):
             self._send_json({"error": "Forbidden"}, 403)
@@ -154,6 +169,8 @@ class FrameHandler(SimpleHTTPRequestHandler):
         try:
             path = self._route_path()
             if not self._check_host():
+                return self._reject_forbidden()
+            if path.startswith("/api/") and not self._check_fetch_site():
                 return self._reject_forbidden()
             if path == "/api/scan":
                 self._handle_scan()
@@ -406,7 +423,11 @@ class FrameHandler(SimpleHTTPRequestHandler):
             return self._send_json({"error": "File not found"}, 404)
 
         # open: show a folder's contents instead of selecting it in its parent
-        if data.get("open") and os.path.isdir(filepath):
+        # On a Mac, opening a .app folder would launch it: select it instead.
+        app_bundle = sys.platform == "darwin" and any(
+            part.lower().endswith(".app") for part in os.path.realpath(filepath).split(os.sep)
+        )
+        if data.get("open") and os.path.isdir(filepath) and not app_bundle:
             opener = {"darwin": "open", "win32": "explorer"}.get(sys.platform, "xdg-open")
             try:
                 subprocess.Popen([opener, filepath])
