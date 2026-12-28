@@ -27,6 +27,28 @@ def can_recover(status, details):
     )
 
 
+def _is_within(path, folder):
+    """Whether path is folder or sits inside it. Compares the folders on disk,
+    so links and differently cased names count; path need not exist yet."""
+    path = os.path.realpath(path)
+    while True:
+        try:
+            if os.path.samefile(path, folder):
+                return True
+        except OSError:
+            pass
+        parent = os.path.dirname(path)
+        if parent == path:
+            return False
+        path = parent
+
+
+def folders_overlap(input_dir, output_dir):
+    """Recovering into the scanned folder could replace an original, and the
+    next run would pick up its own results."""
+    return _is_within(output_dir, input_dir) or _is_within(input_dir, output_dir)
+
+
 def find_donors(donor_dir):
     """Healthy MP4/MOV files with a moov under donor_dir, as donor candidates."""
     found = []
@@ -105,6 +127,12 @@ def run(input_dir, output_dir, donor_dir=None, scan_only=False, report=print):
         return 2, []
     if donor_dir and not os.path.isdir(donor_dir):
         report(f"Donor folder not found: {donor_dir}")
+        return 2, []
+    if output_dir and not scan_only and folders_overlap(input_dir, output_dir):
+        report(
+            "The output folder must be separate from the input folder: "
+            "neither may be the other or sit inside it."
+        )
         return 2, []
 
     issues, error = scan(input_dir)

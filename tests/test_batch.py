@@ -3,9 +3,10 @@
 import itertools
 import os
 import re
+import tempfile
 import unittest
 
-from backend.batch import can_recover, output_dir_for, run
+from backend.batch import can_recover, folders_overlap, output_dir_for, run
 from frayme_cli import main as cli_main
 from tests.fixtures import (
     CLIPS,
@@ -61,6 +62,43 @@ class OutputLayout(unittest.TestCase):
 
 @needs_ffmpeg
 @needs_x264
+class OverlappingFolders(unittest.TestCase):
+    def setUp(self):
+        workspace = tempfile.TemporaryDirectory()
+        self.addCleanup(workspace.cleanup)
+        self.root = os.path.join(workspace.name, "cards")
+        self.input = os.path.join(self.root, "damaged")
+        os.makedirs(self.input)
+        self.original = os.path.join(self.input, "IMG_0001_recovered.mp4")
+        with open(self.original, "wb") as f:
+            f.write(b"an original that happens to have this name")
+
+    def refused(self, output):
+        lines = []
+        code, results = run(self.input, output, report=lines.append)
+        self.assertEqual((code, results), (2, []), output)
+        self.assertIn("must be separate", lines[0])
+        with open(self.original, "rb") as f:
+            self.assertEqual(f.read(), b"an original that happens to have this name")
+
+    def test_same_nested_and_containing_folders_are_refused(self):
+        nested = os.path.join(self.input, "new", "deeper")
+        for output in (self.input, self.input + os.sep, nested, self.root):
+            self.refused(output)
+        self.assertEqual(os.listdir(self.input), ["IMG_0001_recovered.mp4"])
+
+    def test_a_link_to_the_input_folder_is_refused(self):
+        link = os.path.join(self.root, "..", "shortcut")
+        try:
+            os.symlink(self.input, link, target_is_directory=True)
+        except OSError as error:
+            self.skipTest(f"Directory symlinks are unavailable: {error}")
+        self.refused(link)
+
+    def test_a_folder_beside_the_input_is_allowed(self):
+        self.assertFalse(folders_overlap(self.input, self.input + "-recovered"))
+
+
 class BatchRecovery(FrayTestCase):
     def test_recovers_nested_files_with_the_same_name(self):
         os.makedirs(os.path.join(self.src_dir, "trip1"))
